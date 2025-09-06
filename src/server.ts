@@ -10,9 +10,12 @@ dotenv.config();
 const app = express();
 
 app.use(cors({
-  origin: process.env.CORS_URL|| "*", 
-  credentials: true 
+  origin: (origin, callback) => {
+    callback(null, origin || "*");
+  },
+  credentials: true
 }));
+
 
 app.use(cookieParser());
 app.use(express.json());
