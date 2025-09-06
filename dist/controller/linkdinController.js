@@ -117,6 +117,7 @@ exports.getUserUrn = getUserUrn;
 const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const { text, userId } = req.body;
+        const platform = "Linkedin";
         if (!(text === null || text === void 0 ? void 0 : text.trim())) {
             return res
                 .status(400)
@@ -163,6 +164,7 @@ const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* 
             data: {
                 userId: userId,
                 text: text,
+                platform
             },
         });
         console.log("User share log", share);
@@ -176,13 +178,85 @@ const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* 
 exports.shareTextOnly = shareTextOnly;
 const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const userId = req.userId;
+        const { userId, caption } = req.body;
+        const platform = "Linkedin";
         if (!userId) {
             return res.status(401).json({ message: "Unauthorized access" });
         }
         if (!req.file) {
-            return res.status(401).send({ success: false, message: "No file found" });
+            return res.status(400).send({ success: false, message: "No file found" });
         }
+        const LINKEDIN_API = "https://api.linkedin.com/v2";
+        const user = yield db_1.default.linkedinData.findUnique({ where: { userId } });
+        const token = yield db_1.default.userAccessToken.findUnique({
+            where: { userId },
+        });
+        const PERSON_URN = user === null || user === void 0 ? void 0 : user.urn;
+        const accessToken = token === null || token === void 0 ? void 0 : token.accessToken;
+        const registerRes = yield axios_1.default.post(`${LINKEDIN_API}/assets?action=registerUpload`, {
+            registerUploadRequest: {
+                recipes: ["urn:li:digitalmediaRecipe:feedshare-image"],
+                owner: PERSON_URN,
+                serviceRelationships: [
+                    {
+                        relationshipType: "OWNER",
+                        identifier: "urn:li:userGeneratedContent",
+                    },
+                ],
+            },
+        }, {
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+        });
+        console.log("Register response", registerRes.data);
+        const { uploadUrl } = registerRes.data.value.uploadMechanism["com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"];
+        const asset = registerRes.data.value.asset;
+        yield axios_1.default.post(uploadUrl, req.file.buffer, {
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/octet-stream",
+            },
+        });
+        const postRes = yield axios_1.default.post(`${LINKEDIN_API}/ugcPosts`, {
+            author: PERSON_URN,
+            lifecycleState: "PUBLISHED",
+            specificContent: {
+                "com.linkedin.ugc.ShareContent": {
+                    shareCommentary: {
+                        text: caption,
+                    },
+                    shareMediaCategory: "IMAGE",
+                    media: [
+                        {
+                            status: "READY",
+                            media: asset,
+                            title: { text: "Uploaded via API" },
+                        },
+                    ],
+                },
+            },
+            visibility: {
+                "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC",
+            },
+        }, {
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+        });
+        console.log("Post response", postRes.data);
+        const share = yield db_1.default.userShare.create({
+            data: {
+                userId: userId,
+                text: caption,
+                platform
+            },
+        });
+        return res
+            .status(200)
+            .send({ success: true, message: "Post share successfully", post: postRes.data });
     }
     catch (error) {
         return res.status(500).send({ success: false, message: error });
