@@ -1,0 +1,191 @@
+"use strict";
+var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
+    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
+    return new (P || (P = Promise))(function (resolve, reject) {
+        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
+        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
+        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
+        step((generator = generator.apply(thisArg, _arguments || [])).next());
+    });
+};
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.imageAndTextShare = exports.shareTextOnly = exports.getUserUrn = exports.getUsersAccess = void 0;
+const axios_1 = __importDefault(require("axios"));
+const db_1 = __importDefault(require("../config/db"));
+const https_1 = __importDefault(require("https"));
+const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const code = req.query.code;
+        const userId = req.userId;
+        if (!userId) {
+            return res
+                .status(404)
+                .send({ success: false, message: "User not found" });
+        }
+        if (!code || typeof code !== "string") {
+            return res
+                .status(400)
+                .send({ success: false, message: "Missing authorization code" });
+        }
+        const tokenResponse = yield axios_1.default.post("https://www.linkedin.com/oauth/v2/accessToken", new URLSearchParams({
+            grant_type: "authorization_code",
+            code: code,
+            redirect_uri: process.env.LINKEDIN_REDIRECT_URI,
+            client_id: process.env.CLIENT_ID,
+            client_secret: process.env.CLIENT_SECRET,
+        }).toString(), {
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        });
+        console.log("Response", tokenResponse.data);
+        const newAccessToken = tokenResponse.data.access_token;
+        const user = yield db_1.default.userAccessToken.findFirst({ where: { userId } });
+        if (user) {
+            yield db_1.default.userAccessToken.update({
+                where: {
+                    userId: userId,
+                },
+                data: {
+                    accessToken: newAccessToken,
+                },
+            });
+            console.log("User exists");
+        }
+        else {
+            yield db_1.default.userAccessToken.create({
+                data: {
+                    userId: userId,
+                    accessToken: newAccessToken,
+                },
+            });
+            console.log("User not exists");
+        }
+        return res
+            .status(200)
+            .send({ success: true, response: tokenResponse.data });
+    }
+    catch (error) {
+        return res.status(500).send({ success: false, message: error });
+    }
+});
+exports.getUsersAccess = getUsersAccess;
+const getUserUrn = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const { accessToken, userId } = req.body;
+        if (!accessToken) {
+            return res.status(400).json({ error: "Missing access token" });
+        }
+        const httpsAgent = new https_1.default.Agent({ family: 4 });
+        const response = yield axios_1.default.get("https://api.linkedin.com/v2/userinfo", {
+            httpsAgent,
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+                "X-Restli-Protocol-Version": "2.0.0",
+            },
+            timeout: 30000,
+        });
+        const userSub = response.data.sub;
+        const authorUrn = `urn:li:person:${userSub}`;
+        const existingUser = yield db_1.default.linkedinData.findUnique({
+            where: { urn: authorUrn },
+        });
+        if (existingUser) {
+            return res.status(200).send({ success: true, existingUser });
+        }
+        const linkedinData = yield db_1.default.linkedinData.create({
+            data: {
+                urn: authorUrn,
+                email: response.data.email,
+                picture: response.data.picture,
+                name: response.data.name,
+                userId: userId,
+            },
+        });
+        return res.status(200).send({ success: true, linkedinData });
+    }
+    catch (error) {
+        console.log(error);
+        return res
+            .status(500)
+            .send({ success: false, message: error, msg: "Not found" });
+    }
+});
+exports.getUserUrn = getUserUrn;
+const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const { text, userId } = req.body;
+        if (!(text === null || text === void 0 ? void 0 : text.trim())) {
+            return res
+                .status(400)
+                .send({ success: false, message: "Post text cannot be empty" });
+        }
+        const userAccessToken = yield db_1.default.userAccessToken.findUnique({
+            where: { userId: userId },
+        });
+        const linkedinInfo = yield db_1.default.linkedinData.findUnique({
+            where: { userId: userId },
+        });
+        if (!userAccessToken || !linkedinInfo) {
+            return res
+                .status(404)
+                .send({ success: false, message: "No LinkedIn record found" });
+        }
+        const personUrn = linkedinInfo.urn;
+        const httpsAgent = new https_1.default.Agent({ family: 4 });
+        const payload = {
+            author: personUrn,
+            lifecycleState: "PUBLISHED",
+            specificContent: {
+                "com.linkedin.ugc.ShareContent": {
+                    shareCommentary: {
+                        text,
+                    },
+                    shareMediaCategory: "NONE",
+                },
+            },
+            visibility: {
+                "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC",
+            },
+        };
+        const response = yield axios_1.default.post("https://api.linkedin.com/v2/ugcPosts", payload, {
+            httpsAgent,
+            headers: {
+                Authorization: `Bearer ${userAccessToken.accessToken}`,
+                "X-Restli-Protocol-Version": "2.0.0",
+                "Content-Type": "application/json",
+            },
+        });
+        console.log(`Text share response ${response.data}`);
+        const share = yield db_1.default.userShare.create({
+            data: {
+                userId: userId,
+                text: text,
+            },
+        });
+        console.log("User share log", share);
+        return res.status(200).send({ success: true, data: response.data });
+    }
+    catch (error) {
+        console.error("LinkedIn share error:", error);
+        return res.status(500).send({ success: false, message: error });
+    }
+});
+exports.shareTextOnly = shareTextOnly;
+const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const userId = req.userId;
+        if (!userId) {
+            return res.status(401).json({ message: "Unauthorized access" });
+        }
+        if (!req.file) {
+            return res.status(401).send({ success: false, message: "No file found" });
+        }
+    }
+    catch (error) {
+        return res.status(500).send({ success: false, message: error });
+    }
+});
+exports.imageAndTextShare = imageAndTextShare;

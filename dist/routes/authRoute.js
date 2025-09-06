@@ -9,4 +9,7 @@ const router = express_1.default.Router();
 router.post('/signup', authController_1.Signup);
 router.post('/login', authController_1.Login);
 router.post('/logout', authController_1.Logout);
+router.post('/otp', authController_1.sendOTP);
+router.post('/verifyOTP', authController_1.verifyOTP);
+router.post('/resetPassword', authController_1.resetPassword);
 exports.default = router;

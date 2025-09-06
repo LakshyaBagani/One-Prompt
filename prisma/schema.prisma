@@ -9,10 +9,35 @@ datasource db {
 }
 
 model User {
-  id         Int     @id @default(autoincrement())
-  email      String  @unique
+  id         Int         @id @default(autoincrement())
+  email      String      @unique
   password   String
   name       String
-  isVerified Boolean @default(false)
-  OTPCode    String  @default("")
+  isVerified Boolean     @default(false)
+  OTPCode    String      @default("")
+  shares     UserShare[]
+}
+
+model linkedinData {
+  id      Int     @id @default(autoincrement())
+  urn     String  @unique
+  email   String
+  picture String?
+  name    String?
+  userId  Int     @unique
+}
+
+model UserAccessToken {
+  id          Int    @id @default(autoincrement())
+  userId      Int    @unique
+  accessToken String @unique
+}
+
+model UserShare {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id])
+  text      String
+  platform  String
+  createdAt DateTime @default(now())
 }

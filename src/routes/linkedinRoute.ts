@@ -1,0 +1,16 @@
+import express from "express"
+import { getUsersAccess , getUserUrn , imageAndTextShare, shareTextOnly } from "../controller/linkdinController";
+import authProtect from "../middleware/protectRoute";
+import multer from "multer"
+import { getAllUserShare } from "../controller/usersShare";
+
+const upload = multer({ storage: multer.memoryStorage() });
+const router = express.Router();
+
+router.get('/linkedin/token' , authProtect , getUsersAccess);
+router.post('/linkedin/info'  , authProtect , getUserUrn);
+router.post('/linkedin/textShare' , authProtect , shareTextOnly);
+router.post('/linkedin/imgVedioShare' , authProtect , upload.single("file") , imageAndTextShare)
+router.get('/linkedin/allPosts' , authProtect , getAllUserShare)
+
+export default router
