@@ -4,6 +4,22 @@ import prisma from "../config/db";
 import https from "https";
 import { AuthRequest } from "../middleware/protectRoute";
 
+export const userLogin = async (req: Request, res: Response) => {
+  try {
+    const state = Math.random().toString(36).substring(2);
+    const REDIRECT_URI = process.env.LINKEDIN_REDIRECT_URI as string
+    const CLIENT_ID = process.env.CLIENT_ID as string
+
+    const authURL = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(
+      REDIRECT_URI
+    )}&scope=openid%20profile%20email%20w_member_social&state=${state}`;
+
+    res.redirect(authURL);
+  } catch (error) {
+    res.status(500).send({ success: false, message: error });
+  }
+};
+
 export const getUsersAccess = async (req: AuthRequest, res: Response) => {
   try {
     const code = req.query.code;
@@ -38,10 +54,12 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
     console.log("Response", tokenResponse.data);
 
     const newAccessToken = tokenResponse.data.access_token;
-    const user = await prisma.userAccessToken.findFirst({ where: { userId } });
+    const user = await prisma.linkedinAccessToken.findFirst({
+      where: { userId },
+    });
 
     if (user) {
-      await prisma.userAccessToken.update({
+      await prisma.linkedinAccessToken.update({
         where: {
           userId: userId,
         },
@@ -51,10 +69,11 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
       });
       console.log("User exists");
     } else {
-      await prisma.userAccessToken.create({
+      await prisma.linkedinAccessToken.create({
         data: {
           userId: userId,
           accessToken: newAccessToken,
+          expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
         },
       });
       console.log("User not exists");
@@ -121,14 +140,14 @@ export const getUserUrn = async (req: Request, res: Response) => {
 export const shareTextOnly = async (req: AuthRequest, res: Response) => {
   try {
     const { text, userId } = req.body;
-    const platform = "Linkedin"
+    const platform = "Linkedin";
     if (!text?.trim()) {
       return res
         .status(400)
         .send({ success: false, message: "Post text cannot be empty" });
     }
 
-    const userAccessToken = await prisma.userAccessToken.findUnique({
+    const userAccessToken = await prisma.linkedinAccessToken.findUnique({
       where: { userId: userId },
     });
     const linkedinInfo = await prisma.linkedinData.findUnique({
@@ -178,7 +197,7 @@ export const shareTextOnly = async (req: AuthRequest, res: Response) => {
       data: {
         userId: userId,
         text: text,
-        platform
+        platform,
       },
     });
 
@@ -194,7 +213,7 @@ export const shareTextOnly = async (req: AuthRequest, res: Response) => {
 export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
   try {
     const { userId, caption } = req.body;
-    const platform = "Linkedin"
+    const platform = "Linkedin";
 
     if (!userId) {
       return res.status(401).json({ message: "Unauthorized access" });
@@ -206,7 +225,7 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
 
     const LINKEDIN_API = "https://api.linkedin.com/v2";
     const user = await prisma.linkedinData.findUnique({ where: { userId } });
-    const token = await prisma.userAccessToken.findUnique({
+    const token = await prisma.linkedinAccessToken.findUnique({
       where: { userId },
     });
     const PERSON_URN = user?.urn;
@@ -287,14 +306,18 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
       data: {
         userId: userId,
         text: caption,
-        platform
+        platform,
       },
     });
 
     return res
       .status(200)
-      .send({ success: true, message: "Post share successfully" , post: postRes.data });
+      .send({
+        success: true,
+        message: "Post share successfully",
+        post: postRes.data,
+      });
   } catch (error) {
-    return res.status(500).send({ success: false, message: error  });
+    return res.status(500).send({ success: false, message: error });
   }
 };

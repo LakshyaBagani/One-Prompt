@@ -27,11 +27,15 @@ model linkedinData {
   userId  Int     @unique
 }
 
-model UserAccessToken {
-  id          Int    @id @default(autoincrement())
-  userId      Int    @unique
-  accessToken String @unique
+model LinkedinAccessToken {
+  id          Int      @id @default(autoincrement())
+  userId      Int      @unique
+  accessToken String   @unique
+  valid       Boolean  @default(true)
+  generatedAt DateTime @default(now())
+  expiresAt   DateTime
 }
+
 
 model UserShare {
   id        Int      @id @default(autoincrement())

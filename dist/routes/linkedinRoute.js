@@ -10,6 +10,7 @@ const multer_1 = __importDefault(require("multer"));
 const usersShare_1 = require("../controller/usersShare");
 const upload = (0, multer_1.default)({ storage: multer_1.default.memoryStorage() });
 const router = express_1.default.Router();
+router.get('/linkedin/login', linkdinController_1.userLogin);
 router.get('/linkedin/token', protectRoute_1.default, linkdinController_1.getUsersAccess);
 router.post('/linkedin/info', protectRoute_1.default, linkdinController_1.getUserUrn);
 router.post('/linkedin/textShare', protectRoute_1.default, linkdinController_1.shareTextOnly);

@@ -12,10 +12,23 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.imageAndTextShare = exports.shareTextOnly = exports.getUserUrn = exports.getUsersAccess = void 0;
+exports.imageAndTextShare = exports.shareTextOnly = exports.getUserUrn = exports.getUsersAccess = exports.userLogin = void 0;
 const axios_1 = __importDefault(require("axios"));
 const db_1 = __importDefault(require("../config/db"));
 const https_1 = __importDefault(require("https"));
+const userLogin = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const state = Math.random().toString(36).substring(2);
+        const REDIRECT_URI = process.env.LINKEDIN_REDIRECT_URI;
+        const CLIENT_ID = process.env.CLIENT_ID;
+        const authURL = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=openid%20profile%20email%20w_member_social&state=${state}`;
+        res.redirect(authURL);
+    }
+    catch (error) {
+        res.status(500).send({ success: false, message: error });
+    }
+});
+exports.userLogin = userLogin;
 const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const code = req.query.code;
@@ -41,9 +54,11 @@ const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function*
         });
         console.log("Response", tokenResponse.data);
         const newAccessToken = tokenResponse.data.access_token;
-        const user = yield db_1.default.userAccessToken.findFirst({ where: { userId } });
+        const user = yield db_1.default.linkedinAccessToken.findFirst({
+            where: { userId },
+        });
         if (user) {
-            yield db_1.default.userAccessToken.update({
+            yield db_1.default.linkedinAccessToken.update({
                 where: {
                     userId: userId,
                 },
@@ -54,10 +69,11 @@ const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function*
             console.log("User exists");
         }
         else {
-            yield db_1.default.userAccessToken.create({
+            yield db_1.default.linkedinAccessToken.create({
                 data: {
                     userId: userId,
                     accessToken: newAccessToken,
+                    expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
                 },
             });
             console.log("User not exists");
@@ -123,7 +139,7 @@ const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* 
                 .status(400)
                 .send({ success: false, message: "Post text cannot be empty" });
         }
-        const userAccessToken = yield db_1.default.userAccessToken.findUnique({
+        const userAccessToken = yield db_1.default.linkedinAccessToken.findUnique({
             where: { userId: userId },
         });
         const linkedinInfo = yield db_1.default.linkedinData.findUnique({
@@ -164,7 +180,7 @@ const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* 
             data: {
                 userId: userId,
                 text: text,
-                platform
+                platform,
             },
         });
         console.log("User share log", share);
@@ -188,7 +204,7 @@ const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, functi
         }
         const LINKEDIN_API = "https://api.linkedin.com/v2";
         const user = yield db_1.default.linkedinData.findUnique({ where: { userId } });
-        const token = yield db_1.default.userAccessToken.findUnique({
+        const token = yield db_1.default.linkedinAccessToken.findUnique({
             where: { userId },
         });
         const PERSON_URN = user === null || user === void 0 ? void 0 : user.urn;
@@ -251,12 +267,16 @@ const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, functi
             data: {
                 userId: userId,
                 text: caption,
-                platform
+                platform,
             },
         });
         return res
             .status(200)
-            .send({ success: true, message: "Post share successfully", post: postRes.data });
+            .send({
+            success: true,
+            message: "Post share successfully",
+            post: postRes.data,
+        });
     }
     catch (error) {
         return res.status(500).send({ success: false, message: error });
