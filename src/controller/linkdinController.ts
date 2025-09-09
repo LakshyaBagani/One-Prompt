@@ -93,11 +93,8 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
 
 export const getUserUrn = async (req: Request, res: Response) => {
   try {
-    const {  userId } = req.body;
+    const { accessToken, userId } = req.body;
 
-    const token = await prisma.linkedinAccessToken.findUnique({where:{userId}})
-    const accessToken = token?.accessToken
-    
     if (!accessToken) {
       return res.status(400).json({ error: "Missing access token" });
     }
