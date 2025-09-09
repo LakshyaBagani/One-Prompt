@@ -7,8 +7,8 @@ import { AuthRequest } from "../middleware/protectRoute";
 export const userLogin = async (req: Request, res: Response) => {
   try {
     const state = Math.random().toString(36).substring(2);
-    const REDIRECT_URI = process.env.LINKEDIN_REDIRECT_URI as string
-    const CLIENT_ID = process.env.CLIENT_ID as string
+    const REDIRECT_URI = process.env.LINKEDIN_REDIRECT_URI as string;
+    const CLIENT_ID = process.env.CLIENT_ID as string;
 
     const authURL = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(
       REDIRECT_URI
@@ -24,6 +24,7 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
   try {
     const code = req.query.code;
     const userId = req.userId;
+    const httpsAgent = new https.Agent({ family: 4 });
 
     if (!userId) {
       return res
@@ -48,6 +49,7 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
       }).toString(),
       {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        httpsAgent,
       }
     );
 
@@ -83,6 +85,8 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
       .status(200)
       .send({ success: true, response: tokenResponse.data });
   } catch (error: any) {
+    console.log(error);
+
     return res.status(500).send({ success: false, message: error });
   }
 };
@@ -310,14 +314,26 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
       },
     });
 
-    return res
-      .status(200)
-      .send({
-        success: true,
-        message: "Post share successfully",
-        post: postRes.data,
-      });
+    return res.status(200).send({
+      success: true,
+      message: "Post share successfully",
+      post: postRes.data,
+    });
   } catch (error) {
     return res.status(500).send({ success: false, message: error });
+  }
+};
+
+export const linkedinLoginStatus = async (req: AuthRequest, res: Response) => {
+  try {
+    const { userId } = req.body;
+    const userAccess = await prisma.linkedinAccessToken.findUnique({
+      where: { userId },
+    });
+    const status = userAccess?.valid;
+
+    return res.status(200).send({ success: true, status: status });
+  } catch (error) {
+    res.status(500).send({ success: false, message: error });
   }
 };

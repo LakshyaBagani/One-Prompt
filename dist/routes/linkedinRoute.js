@@ -16,4 +16,5 @@ router.post('/linkedin/info', protectRoute_1.default, linkdinController_1.getUse
 router.post('/linkedin/textShare', protectRoute_1.default, linkdinController_1.shareTextOnly);
 router.post('/linkedin/imgVedioShare', protectRoute_1.default, upload.single("file"), linkdinController_1.imageAndTextShare);
 router.get('/linkedin/allPosts', protectRoute_1.default, usersShare_1.getAllUserShare);
+router.post('/linkedin/status', protectRoute_1.default, linkdinController_1.linkedinLoginStatus);
 exports.default = router;

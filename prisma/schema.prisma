@@ -16,6 +16,7 @@ model User {
   isVerified Boolean     @default(false)
   OTPCode    String      @default("")
   shares     UserShare[]
+  Subscription String @default("FREE")
 }
 
 model linkedinData {

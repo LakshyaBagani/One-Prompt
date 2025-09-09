@@ -12,7 +12,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.imageAndTextShare = exports.shareTextOnly = exports.getUserUrn = exports.getUsersAccess = exports.userLogin = void 0;
+exports.linkedinLoginStatus = exports.imageAndTextShare = exports.shareTextOnly = exports.getUserUrn = exports.getUsersAccess = exports.userLogin = void 0;
 const axios_1 = __importDefault(require("axios"));
 const db_1 = __importDefault(require("../config/db"));
 const https_1 = __importDefault(require("https"));
@@ -33,6 +33,7 @@ const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function*
     try {
         const code = req.query.code;
         const userId = req.userId;
+        const httpsAgent = new https_1.default.Agent({ family: 4 });
         if (!userId) {
             return res
                 .status(404)
@@ -51,6 +52,7 @@ const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function*
             client_secret: process.env.CLIENT_SECRET,
         }).toString(), {
             headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            httpsAgent,
         });
         console.log("Response", tokenResponse.data);
         const newAccessToken = tokenResponse.data.access_token;
@@ -83,6 +85,7 @@ const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function*
             .send({ success: true, response: tokenResponse.data });
     }
     catch (error) {
+        console.log(error);
         return res.status(500).send({ success: false, message: error });
     }
 });
@@ -270,9 +273,7 @@ const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, functi
                 platform,
             },
         });
-        return res
-            .status(200)
-            .send({
+        return res.status(200).send({
             success: true,
             message: "Post share successfully",
             post: postRes.data,
@@ -283,3 +284,17 @@ const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, functi
     }
 });
 exports.imageAndTextShare = imageAndTextShare;
+const linkedinLoginStatus = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const { userId } = req.body;
+        const userAccess = yield db_1.default.linkedinAccessToken.findUnique({
+            where: { userId },
+        });
+        const status = userAccess === null || userAccess === void 0 ? void 0 : userAccess.valid;
+        return res.status(200).send({ success: true, status: status });
+    }
+    catch (error) {
+        res.status(500).send({ success: false, message: error });
+    }
+});
+exports.linkedinLoginStatus = linkedinLoginStatus;
