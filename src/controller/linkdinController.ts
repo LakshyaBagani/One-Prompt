@@ -113,8 +113,8 @@ export const getUserUrn = async (req: Request, res: Response) => {
     const userSub = (response.data as any).sub;
     const authorUrn = `urn:li:person:${userSub}`;
 
-    const existingUser = await prisma.linkedinData.findUnique({
-      where: { urn: authorUrn },
+    const existingUser = await prisma.linkedinData.findFirst({
+      where: { OR: [{ urn: authorUrn }, { userId }] },
     });
 
     if (existingUser) {
