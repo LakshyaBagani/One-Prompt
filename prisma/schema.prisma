@@ -21,7 +21,7 @@ model User {
 
 model linkedinData {
   id      Int     @id @default(autoincrement())
-  urn     String  @unique
+  urn     String  
   email   String
   picture String?
   name    String?

@@ -99,6 +99,14 @@ export const getUserUrn = async (req: Request, res: Response) => {
       return res.status(400).json({ error: "Missing access token" });
     }
 
+    const existingUser = await prisma.linkedinData.findUnique({
+      where: { userId: userId },
+    });
+
+    if (existingUser) {
+      return res.status(200).send({ success: true, existingUser });
+    }
+
     const httpsAgent = new https.Agent({ family: 4 });
     const response = await axios.get("https://api.linkedin.com/v2/userinfo", {
       httpsAgent,
@@ -112,14 +120,6 @@ export const getUserUrn = async (req: Request, res: Response) => {
 
     const userSub = (response.data as any).sub;
     const authorUrn = `urn:li:person:${userSub}`;
-
-    const existingUser = await prisma.linkedinData.findUnique({
-      where: { urn: authorUrn },
-    });
-
-    if (existingUser) {
-      return res.status(200).send({ success: true, existingUser });
-    }
 
     const linkedinData = await prisma.linkedinData.create({
       data: {
