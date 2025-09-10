@@ -91,16 +91,17 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
   }
 };
 
-export const getUserUrn = async (req: Request, res: Response) => {
+export const getUserUrn = async (req: AuthRequest, res: Response) => {
   try {
-    const { accessToken, userId } = req.body;
+    const { accessToken } = req.body;
+    const userId = req.userId;
 
     if (!accessToken) {
       return res.status(400).json({ error: "Missing access token" });
     }
 
     if (!userId) {
-      console.log(("Missing userrID"));
+      console.log("Missing userrID");
       return res.status(400).json({ error: "Missing user credientials" });
     }
 
@@ -148,8 +149,16 @@ export const getUserUrn = async (req: Request, res: Response) => {
 
 export const shareTextOnly = async (req: AuthRequest, res: Response) => {
   try {
-    const { text, userId } = req.body;
+    const { text } = req.body;
+    const userId = req.userId;
+
+    if (!userId) {
+      console.log("Missing userrID");
+      return res.status(400).json({ error: "Missing user credientials" });
+    }
+
     const platform = "Linkedin";
+
     if (!text?.trim()) {
       return res
         .status(400)
@@ -221,7 +230,8 @@ export const shareTextOnly = async (req: AuthRequest, res: Response) => {
 
 export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
   try {
-    const { userId, caption } = req.body;
+    const { caption } = req.body;
+    const userId = req.userId;
     const platform = "Linkedin";
 
     if (!userId) {
@@ -331,7 +341,7 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
 
 export const linkedinLoginStatus = async (req: AuthRequest, res: Response) => {
   try {
-    const { userId } = req.body;
+    const userId = req.userId;;
     const userAccess = await prisma.linkedinAccessToken.findUnique({
       where: { userId },
     });
