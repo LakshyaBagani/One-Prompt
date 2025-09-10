@@ -96,12 +96,11 @@ export const getUserUrn = async (req: Request, res: Response) => {
     const { accessToken, userId } = req.body;
 
     if (!accessToken) {
-      console.log(("Missing userrID"));
-      
       return res.status(400).json({ error: "Missing access token" });
     }
 
     if (!userId) {
+      console.log(("Missing userrID"));
       return res.status(400).json({ error: "Missing user credientials" });
     }
 
