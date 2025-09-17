@@ -3,7 +3,9 @@ import dotenv from 'dotenv';
 import cookieParser from 'cookie-parser';
 import authRoute from "./routes/authRoute";
 import linkedinRoute from "./routes/linkedinRoute";
+import XRoute from "./routes/twitterRoute";
 import cors from "cors";
+import { tokenCronJob } from './utils/CronJob';
 
 dotenv.config();
 
@@ -17,9 +19,11 @@ app.use(cors({
 
 app.use(cookieParser());
 app.use(express.json());
+tokenCronJob();
 
 app.use('/auth', authRoute);
 app.use('/access' , linkedinRoute)
+app.use('/access' , XRoute)
 
 app.listen(3000, () => {
   console.log("Listening on the port 3000");

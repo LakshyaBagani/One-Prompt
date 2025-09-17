@@ -238,8 +238,29 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
       return res.status(401).json({ message: "Unauthorized access" });
     }
 
-    if (!req.file) {
-      return res.status(400).send({ success: false, message: "No file found" });
+    // Handle multiple files
+    const files = req.files as Express.Multer.File[];
+    if (!files || files.length === 0) {
+      return res.status(400).send({ success: false, message: "No files found" });
+    }
+
+    // Validate file count
+    if (files.length > 10) {
+      return res.status(400).send({ success: false, message: "Maximum 10 files allowed" });
+    }
+
+    // Validate video-specific requirements
+    const videos = files.filter(file => file.mimetype.startsWith('video/'));
+    if (videos.length > 0) {
+      // LinkedIn has specific video requirements
+      for (const video of videos) {
+        if (video.size > 5 * 1024 * 1024 * 1024) { // 5GB limit for videos
+          return res.status(400).send({ 
+            success: false, 
+            message: `Video ${video.originalname} exceeds 5GB limit` 
+          });
+        }
+      }
     }
 
     const LINKEDIN_API = "https://api.linkedin.com/v2";
@@ -250,42 +271,88 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
     const PERSON_URN = user?.urn;
     const accessToken = token?.accessToken;
 
-    const registerRes = await axios.post(
-      `${LINKEDIN_API}/assets?action=registerUpload`,
-      {
-        registerUploadRequest: {
-          recipes: ["urn:li:digitalmediaRecipe:feedshare-image"],
-          owner: PERSON_URN,
-          serviceRelationships: [
-            {
-              relationshipType: "OWNER",
-              identifier: "urn:li:userGeneratedContent",
+    // Process multiple files
+    const uploadedAssets = [];
+    
+    for (const file of files) {
+      try {
+        // Determine if file is image or video
+        const isVideo = file.mimetype.startsWith('video/');
+        const recipe = isVideo 
+          ? "urn:li:digitalmediaRecipe:feedshare-video" 
+          : "urn:li:digitalmediaRecipe:feedshare-image";
+        
+        // Register upload for each file
+        const registerRes = await axios.post(
+          `${LINKEDIN_API}/assets?action=registerUpload`,
+          {
+            registerUploadRequest: {
+              recipes: [recipe],
+              owner: PERSON_URN,
+              serviceRelationships: [
+                {
+                  relationshipType: "OWNER",
+                  identifier: "urn:li:userGeneratedContent",
+                },
+              ],
             },
-          ],
-        },
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
+          },
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+
+        console.log("Register response for file:", file.originalname, registerRes.data);
+
+        const { uploadUrl } =
+          registerRes.data.value.uploadMechanism[
+            "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"
+          ];
+        const asset = registerRes.data.value.asset;
+
+        // Upload file to LinkedIn
+        await axios.post(uploadUrl, file.buffer, {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/octet-stream",
+          },
+        });
+
+        uploadedAssets.push({
+          status: "READY",
+          media: asset,
+          title: { text: file.originalname || "Uploaded via API" },
+        });
+
+        console.log(`Successfully uploaded: ${file.originalname} (${isVideo ? 'video' : 'image'})`);
+      } catch (error) {
+        console.error(`Failed to upload file ${file.originalname}:`, error);
+        // Continue with other files even if one fails
       }
-    );
+    }
 
-    console.log("Register response", registerRes.data);
+    if (uploadedAssets.length === 0) {
+      return res.status(500).send({ 
+        success: false, 
+        message: "Failed to upload any files" 
+      });
+    }
 
-    const { uploadUrl } =
-      registerRes.data.value.uploadMechanism[
-        "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"
-      ];
-    const asset = registerRes.data.value.asset;
-
-    await axios.post(uploadUrl, req.file.buffer, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/octet-stream",
-      },
-    });
+    // Determine media category based on uploaded content
+    const hasVideos = files.some(file => file.mimetype.startsWith('video/'));
+    const hasImages = files.some(file => file.mimetype.startsWith('image/'));
+    
+    let mediaCategory;
+    if (hasVideos && hasImages) {
+      mediaCategory = "MIXED_MEDIA";
+    } else if (hasVideos) {
+      mediaCategory = uploadedAssets.length > 1 ? "MULTIPLE_VIDEOS" : "VIDEO";
+    } else {
+      mediaCategory = uploadedAssets.length > 1 ? "MULTIPLE_IMAGES" : "IMAGE";
+    }
 
     const postRes = await axios.post(
       `${LINKEDIN_API}/ugcPosts`,
@@ -297,14 +364,8 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
             shareCommentary: {
               text: caption,
             },
-            shareMediaCategory: "IMAGE",
-            media: [
-              {
-                status: "READY",
-                media: asset,
-                title: { text: "Uploaded via API" },
-              },
-            ],
+            shareMediaCategory: mediaCategory,
+            media: uploadedAssets,
           },
         },
         visibility: {
@@ -341,7 +402,7 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
 
 export const linkedinLoginStatus = async (req: AuthRequest, res: Response) => {
   try {
-    const userId = req.userId;;
+    const userId = req.userId;
     const userAccess = await prisma.linkedinAccessToken.findUnique({
       where: { userId },
     });
@@ -350,5 +411,22 @@ export const linkedinLoginStatus = async (req: AuthRequest, res: Response) => {
     return res.status(200).send({ success: true, status: status });
   } catch (error) {
     res.status(500).send({ success: false, message: error });
+  }
+};
+
+export const invalidateExpiredTokens = async () => {
+  try {
+    const result = await prisma.linkedinAccessToken.updateMany({
+      where: {
+        expiresAt: { lt: new Date() },
+        valid: true,
+      },
+      data: {
+        valid: false,
+      },
+    });
+    return result;
+  } catch (error) {
+    return error;
   }
 };

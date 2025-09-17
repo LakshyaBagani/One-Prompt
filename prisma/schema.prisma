@@ -46,3 +46,13 @@ model UserShare {
   platform  String
   createdAt DateTime @default(now())
 }
+
+model TwitterAccessToken {
+  id          Int      @id @default(autoincrement())
+  userId      Int      @unique
+  accessToken String   @unique
+  refreshToken String  @unique
+  valid       Boolean  @default(true)
+  generatedAt DateTime @default(now())
+  expiresAt   DateTime
+}

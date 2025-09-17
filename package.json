@@ -20,7 +20,9 @@
     "express": "^5.1.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.2",
-    "nodemailer": "^7.0.5"
+    "node-cron": "^4.2.1",
+    "nodemailer": "^7.0.5",
+    "zod": "^4.1.9"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",

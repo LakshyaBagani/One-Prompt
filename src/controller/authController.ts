@@ -4,16 +4,20 @@ import prisma from "../config/db";
 import bcrypt from "bcrypt";
 import generateToken from "../utils/token";
 import mailOption from "../utils/mailOption";
+import { signupSchema, loginSchema } from "../model/authZodSchema";
 
 export const Signup = async (req: Request, res: Response) => {
   try {
-    const { name, email, password } = req.body;
-
-    if (!name || !email || !password) {
-      return res
-        .status(400)
-        .send({ success: false, message: "Invalid credentials" });
+    const validationResult = signupSchema.safeParse(req.body);
+    
+    if (!validationResult.success) {
+      return res.status(400).send({
+        success: false,
+        message: "Validation failed",
+      });
     }
+
+    const { name, email, password } = validationResult.data;
 
     const existingUser = await prisma.user.findUnique({
       where: { email },
@@ -50,8 +54,17 @@ export const Signup = async (req: Request, res: Response) => {
 };
 
 export const Login = async (req: Request, res: Response) => {
-  const { email, password } = req.body;
   try {
+    const validationResult = loginSchema.safeParse(req.body);
+    
+    if (!validationResult.success) {
+      return res.status(400).send({
+        success: false,
+        message: "Validation failed",
+      });
+    }
+
+    const { email, password } = validationResult.data;
     const user = await prisma.user.findUnique({ where: { email } });
 
     if (!user) {
@@ -163,7 +176,7 @@ export const resetPassword = async(req:Request , res:Response)=>{
       const {email ,password , newPassword} = req.body;
 
       if(!password || !newPassword || !email){
-        return res.status(402).send({success:false , message:"Invalid creditentials"})
+        return res.status(400).send({success:false , message:"Invalid creditentials"})
       }
 
       if(password === newPassword){
@@ -197,5 +210,5 @@ export const resetPassword = async(req:Request , res:Response)=>{
     } catch (error) {
       return res.status(500).send({ success: false, message: error });
     }
-  }
+}
 

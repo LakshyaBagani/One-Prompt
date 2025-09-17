@@ -1,0 +1,40 @@
+{
+  "editor.inlineSuggest.enabled": false,
+  "editor.quickSuggestions": {
+    "other": false,
+    "comments": false,
+    "strings": false
+  },
+  "editor.quickSuggestionsDelay": 2000,
+  "editor.parameterHints.enabled": false,
+  "editor.suggestOnTriggerCharacters": false,
+  "editor.suggest.showWords": false,
+  "editor.wordBasedSuggestions": "off",
+  "editor.hover.enabled": false,
+  "editor.acceptSuggestionOnEnter": "off",
+  "javascript.suggest.enabled": false,
+  "javascript.suggest.completeFunctionCalls": false,
+  "typescript.suggest.enabled": false,
+  "typescript.suggest.completeFunctionCalls": false,
+  "typescript.suggestionActions.enabled": false,
+  "github.copilot.inlineSuggest.enable": false,
+  "github.copilot.suggestion.enable": false,
+  "github.copilot.enable": {
+    "*": false
+  },
+  "[typescript]": {
+    "editor.quickSuggestions": { "other": false, "comments": false, "strings": false },
+    "editor.suggestOnTriggerCharacters": false,
+    "editor.inlineSuggest.enabled": false,
+    "editor.wordBasedSuggestions": "off",
+    "editor.parameterHints.enabled": false
+  },
+  "[javascript]": {
+    "editor.quickSuggestions": { "other": false, "comments": false, "strings": false },
+    "editor.suggestOnTriggerCharacters": false,
+    "editor.inlineSuggest.enabled": false,
+    "editor.wordBasedSuggestions": "off",
+    "editor.parameterHints.enabled": false
+  }
+}
+

@@ -18,14 +18,17 @@ const db_1 = __importDefault(require("../config/db"));
 const bcrypt_1 = __importDefault(require("bcrypt"));
 const token_1 = __importDefault(require("../utils/token"));
 const mailOption_1 = __importDefault(require("../utils/mailOption"));
+const authZodSchema_1 = require("../model/authZodSchema");
 const Signup = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const { name, email, password } = req.body;
-        if (!name || !email || !password) {
-            return res
-                .status(400)
-                .send({ success: false, message: "Invalid credentials" });
+        const validationResult = authZodSchema_1.signupSchema.safeParse(req.body);
+        if (!validationResult.success) {
+            return res.status(400).send({
+                success: false,
+                message: "Validation failed",
+            });
         }
+        const { name, email, password } = validationResult.data;
         const existingUser = yield db_1.default.user.findUnique({
             where: { email },
         });
@@ -57,8 +60,15 @@ const Signup = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
 });
 exports.Signup = Signup;
 const Login = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    const { email, password } = req.body;
     try {
+        const validationResult = authZodSchema_1.loginSchema.safeParse(req.body);
+        if (!validationResult.success) {
+            return res.status(400).send({
+                success: false,
+                message: "Validation failed",
+            });
+        }
+        const { email, password } = validationResult.data;
         const user = yield db_1.default.user.findUnique({ where: { email } });
         if (!user) {
             return res
@@ -149,7 +159,7 @@ const resetPassword = (req, res) => __awaiter(void 0, void 0, void 0, function* 
     try {
         const { email, password, newPassword } = req.body;
         if (!password || !newPassword || !email) {
-            return res.status(402).send({ success: false, message: "Invalid creditentials" });
+            return res.status(400).send({ success: false, message: "Invalid creditentials" });
         }
         if (password === newPassword) {
             return res.status(400).send({ success: false, message: "Password cannot be same" });
