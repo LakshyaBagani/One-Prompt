@@ -216,6 +216,7 @@ export const shareTextOnly = async (req: AuthRequest, res: Response) => {
         userId: userId,
         text: text,
         platform,
+        postId: response.data.id,
       },
     });
 
@@ -387,6 +388,7 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
         userId: userId,
         text: caption,
         platform,
+        postId: postRes.data.id,
       },
     });
 

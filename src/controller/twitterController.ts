@@ -80,6 +80,7 @@ export const generateAccessToken = async (req: AuthRequest, res: Response) => {
       });
       console.log("User not exists");
     }
+    return res.status(200).send({ success: true, message: "Access token generated successfully" });
   } catch (error) {
     return res.status(500).send({ success: false, message: error });
   }
@@ -153,9 +154,13 @@ export const shareTweet = async (req: AuthRequest, res: Response) => {
         .send({ success: false, message: "Expire time not found" });
     }
 
-    if (!accessToken || new Date() >= user.expiresAt) {
+    if (new Date() >= user.expiresAt) {
       let accessTokens = await generateTokenFromRefreshToken(userId as number);
       accessToken = accessTokens as string;
+    }
+
+    if (!text || text.length > 280) {
+      return res.status(400).send({ success: false, message: "Text must be 1-280 characters" });
     }
 
     const response = await axios.post(
@@ -174,6 +179,7 @@ export const shareTweet = async (req: AuthRequest, res: Response) => {
         userId: userId as number,
         text: text,
         platform,
+        postId: response.data.id,
       },
     });
 
@@ -214,7 +220,7 @@ export const shareImgWithTweet = async (req: AuthRequest, res: Response) => {
         .send({ success: false, message: "Expire time not found" });
     }
 
-    if (!accessToken || new Date() >= user.expiresAt) {
+    if (new Date() >= user.expiresAt) {
       let accessTokens = await generateTokenFromRefreshToken(userId as number);
       accessToken = accessTokens as string;
     }
@@ -224,6 +230,10 @@ export const shareImgWithTweet = async (req: AuthRequest, res: Response) => {
       return res
         .status(400)
         .send({ success: false, message: "No files provided" });
+    }
+
+    if (!text || text.length > 280) {
+      return res.status(400).send({ success: false, message: "Text must be 1-280 characters" });
     }
 
     if (files.length > 4) {
@@ -293,6 +303,7 @@ export const shareImgWithTweet = async (req: AuthRequest, res: Response) => {
         userId: userId as number,
         text: text,
         platform,
+        postId: tweetResp.data.id,
       },
     });
 

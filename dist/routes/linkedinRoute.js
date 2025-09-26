@@ -7,7 +7,7 @@ const express_1 = __importDefault(require("express"));
 const linkdinController_1 = require("../controller/linkdinController");
 const protectRoute_1 = __importDefault(require("../middleware/protectRoute"));
 const multer_1 = __importDefault(require("multer"));
-const usersShare_1 = require("../controller/usersShare");
+const userShareController_1 = require("../controller/userShareController");
 const upload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
     limits: {
@@ -32,6 +32,6 @@ router.get('/linkedin/token', protectRoute_1.default, linkdinController_1.getUse
 router.post('/linkedin/info', protectRoute_1.default, linkdinController_1.getUserUrn);
 router.post('/linkedin/textShare', protectRoute_1.default, linkdinController_1.shareTextOnly);
 router.post('/linkedin/imgVideoShare', protectRoute_1.default, upload.array("files", 10), linkdinController_1.imageAndTextShare);
-router.get('/linkedin/allPosts', protectRoute_1.default, usersShare_1.getAllUserShare);
+router.get('/linkedin/allPosts', protectRoute_1.default, userShareController_1.getAllUserShare);
 router.post('/linkedin/status', protectRoute_1.default, linkdinController_1.linkedinLoginStatus);
 exports.default = router;

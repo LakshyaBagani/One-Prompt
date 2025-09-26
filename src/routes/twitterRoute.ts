@@ -19,6 +19,6 @@ const router = express.Router();
 router.get('/twitter/login' , redirectToXAuth);
 router.post('/twitter/token' ,  authProtect , generateAccessToken);
 router.post('/twitter/shareTweet' ,  authProtect , shareTweet);
-router.post('/twitter/shareImgWithTweet' ,  authProtect , upload.array("files", 10) , shareImgWithTweet);
+router.post('/twitter/shareImgWithTweet' ,  authProtect , upload.array("files", 4) , shareImgWithTweet);
 
 export default router;

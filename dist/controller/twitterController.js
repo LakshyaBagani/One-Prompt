@@ -12,7 +12,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.generateAccessToken = exports.redirectToXAuth = void 0;
+exports.shareImgWithTweet = exports.shareTweet = exports.generateTokenFromRefreshToken = exports.generateAccessToken = exports.redirectToXAuth = void 0;
 const axios_1 = __importDefault(require("axios"));
 const db_1 = __importDefault(require("../config/db"));
 const redirectToXAuth = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
@@ -84,3 +84,175 @@ const generateAccessToken = (req, res) => __awaiter(void 0, void 0, void 0, func
     }
 });
 exports.generateAccessToken = generateAccessToken;
+const generateTokenFromRefreshToken = (userId) => __awaiter(void 0, void 0, void 0, function* () {
+    const user = yield db_1.default.twitterAccessToken.findUnique({
+        where: { userId: userId },
+    });
+    const refreshToken = user === null || user === void 0 ? void 0 : user.refreshToken;
+    if (!refreshToken) {
+        throw new Error("Refresh token does not exist");
+    }
+    const response = yield axios_1.default.post("https://api.twitter.com/2/oauth2/token", new URLSearchParams({
+        client_id: process.env.X_CLIENT_ID,
+        client_secret: process.env.X_CLIENT_SECRET,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+    }), {
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+    const updated = yield db_1.default.twitterAccessToken.update({
+        where: { userId: userId },
+        data: {
+            accessToken: response.data.access_token,
+            refreshToken: response.data.refresh_token,
+            expiresAt: new Date(Date.now() + response.data.expires_in * 1000),
+            generatedAt: new Date(),
+        },
+    });
+    return updated.accessToken;
+});
+exports.generateTokenFromRefreshToken = generateTokenFromRefreshToken;
+const shareTweet = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const userId = req.userId;
+        const { text } = req.body;
+        const platform = "Twitter";
+        const user = yield db_1.default.twitterAccessToken.findUnique({
+            where: { userId: userId },
+        });
+        if (!user) {
+            return res
+                .status(404)
+                .send({ success: false, message: "User not found" });
+        }
+        let accessToken = yield (user === null || user === void 0 ? void 0 : user.accessToken);
+        const expireAt = yield (user === null || user === void 0 ? void 0 : user.expiresAt);
+        if (!accessToken) {
+            return res
+                .status(404)
+                .send({ success: false, message: "Access token not found" });
+        }
+        if (!expireAt) {
+            return res
+                .status(404)
+                .send({ success: false, message: "Expire time not found" });
+        }
+        if (!accessToken || new Date() >= user.expiresAt) {
+            let accessTokens = yield (0, exports.generateTokenFromRefreshToken)(userId);
+            accessToken = accessTokens;
+        }
+        const response = yield axios_1.default.post("https://api.twitter.com/2/tweets", { text }, {
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+        });
+        yield db_1.default.userShare.create({
+            data: {
+                userId: userId,
+                text: text,
+                platform,
+            },
+        });
+        return res.status(200).send({ success: true, data: response.data });
+    }
+    catch (error) {
+        return res.status(500).send({ success: false, message: error });
+    }
+});
+exports.shareTweet = shareTweet;
+const shareImgWithTweet = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const userId = req.userId;
+        const { text } = req.body;
+        const platform = "Twitter";
+        const user = yield db_1.default.twitterAccessToken.findUnique({
+            where: { userId: userId },
+        });
+        if (!user) {
+            return res
+                .status(404)
+                .send({ success: false, message: "User not found" });
+        }
+        let accessToken = yield (user === null || user === void 0 ? void 0 : user.accessToken);
+        const expireAt = yield (user === null || user === void 0 ? void 0 : user.expiresAt);
+        if (!accessToken) {
+            return res
+                .status(404)
+                .send({ success: false, message: "Access token not found" });
+        }
+        if (!expireAt) {
+            return res
+                .status(404)
+                .send({ success: false, message: "Expire time not found" });
+        }
+        if (!accessToken || new Date() >= user.expiresAt) {
+            let accessTokens = yield (0, exports.generateTokenFromRefreshToken)(userId);
+            accessToken = accessTokens;
+        }
+        const files = req.files;
+        if (!files || files.length === 0) {
+            return res
+                .status(400)
+                .send({ success: false, message: "No files provided" });
+        }
+        if (files.length > 4) {
+            return res.status(400).send({
+                success: false,
+                message: "You can upload a maximum of 4 images",
+            });
+        }
+        const allowedImageTypes = [
+            "image/jpeg",
+            "image/png",
+            "image/gif",
+            "image/webp",
+        ];
+        for (const f of files) {
+            if (!allowedImageTypes.includes(f.mimetype)) {
+                return res.status(400).send({
+                    success: false,
+                    message: "Only JPEG, PNG, GIF, and WebP images are allowed",
+                });
+            }
+        }
+        const mediaIds = [];
+        for (const f of files) {
+            const mediaData = f.buffer.toString("base64");
+            const params = new URLSearchParams();
+            params.append("media", mediaData);
+            params.append("media_category", "tweet_image");
+            const uploadResp = yield axios_1.default.post("https://upload.twitter.com/1.1/media/upload.json", params.toString(), {
+                headers: {
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    Authorization: `Bearer ${accessToken}`,
+                },
+            });
+            mediaIds.push(String(uploadResp.data.media_id_string || uploadResp.data.media_id));
+        }
+        // Create tweet with media
+        const tweetResp = yield axios_1.default.post("https://api.twitter.com/2/tweets", {
+            text,
+            media: {
+                media_ids: mediaIds,
+            },
+        }, {
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+        });
+        yield db_1.default.userShare.create({
+            data: {
+                userId: userId,
+                text: text,
+                platform,
+            },
+        });
+        return res.status(200).send({ success: true, data: tweetResp.data });
+    }
+    catch (error) {
+        return res.status(500).send({ success: false, message: error });
+    }
+});
+exports.shareImgWithTweet = shareImgWithTweet;

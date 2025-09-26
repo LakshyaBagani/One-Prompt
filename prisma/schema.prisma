@@ -45,6 +45,7 @@ model UserShare {
   text      String
   platform  String
   createdAt DateTime @default(now())
+  postId    String?
 }
 
 model TwitterAccessToken {
