@@ -8,17 +8,14 @@ interface AuthRequest extends Request {
 
 const authProtect = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const authHeader = req.headers.authorization;
-
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).send({ success: false, message: "Unauthorized: No token provided" });
+    const token = req.cookies.jwt;
+  
+    if (!process.env.MY_SERCET_KEY) {
+      throw new Error("JWT secret key undefined");
     }
 
-    const token = authHeader.split(" ")[1];
-
-    if (!process.env.MY_SERCET_KEY) {
-      console.error("JWT key is not defined in environment variables");
-      throw new Error("JWT secret key undefined");
+    if (!token) {
+      return res.status(401).send({ success: false, message: "No token provided" });
     }
 
     const decode = jwt.verify(token, process.env.MY_SERCET_KEY) as { userId: number };

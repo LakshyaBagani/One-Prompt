@@ -17,6 +17,7 @@ model User {
   OTPCode    String      @default("")
   shares     UserShare[]
   Subscription String @default("FREE")
+  FreeCount  Int       @default(0)
 }
 
 model linkedinData {

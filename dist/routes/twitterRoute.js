@@ -21,5 +21,5 @@ const router = express_1.default.Router();
 router.get('/twitter/login', twitterController_1.redirectToXAuth);
 router.post('/twitter/token', protectRoute_1.default, twitterController_4.generateAccessToken);
 router.post('/twitter/shareTweet', protectRoute_1.default, twitterController_2.shareTweet);
-router.post('/twitter/shareImgWithTweet', protectRoute_1.default, upload.array("files", 10), twitterController_3.shareImgWithTweet);
+router.post('/twitter/shareImgWithTweet', protectRoute_1.default, upload.array("files", 4), twitterController_3.shareImgWithTweet);
 exports.default = router;

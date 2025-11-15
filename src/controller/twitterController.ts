@@ -8,7 +8,7 @@ export const redirectToXAuth = async (req: Request, res: Response) => {
   const client_id = process.env.X_CLIENT_ID;
   const redirect_uri = process.env.X_REDIRECT_URI;
   const scope = encodeURIComponent(
-    "tweet.read tweet.write users.read offline.access"
+    "tweet.read tweet.write users.read like.read like.write retweet.read retweet.write offline.access"
   );
   const state = Math.random().toString(36).substring(2);
 
@@ -133,6 +133,20 @@ export const shareTweet = async (req: AuthRequest, res: Response) => {
       where: { userId: userId },
     });
 
+    const users = await prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!users) {
+      return res
+        .status(404)
+        .send({ success: false, message: "User not found" });
+    }
+
+    if (users?.FreeCount > 3) {
+      return res.status(400).send({ success: false, message: "Free post limit reached" });
+    }
+
     if (!user) {
       return res
         .status(404)
@@ -203,6 +217,20 @@ export const shareImgWithTweet = async (req: AuthRequest, res: Response) => {
       return res
         .status(404)
         .send({ success: false, message: "User not found" });
+    }
+
+    const users = await prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!users) {
+      return res
+        .status(404)
+        .send({ success: false, message: "User not found" });
+    }
+
+    if (users?.FreeCount > 3) {
+      return res.status(400).send({ success: false, message: "Free post limit reached" });
     }
 
     let accessToken = await user?.accessToken;

@@ -136,7 +136,6 @@ export const sendOTP = async (req: Request, res: Response) => {
   }
 };
 
-
 export const verifyOTP = async(req:Request , res:Response)=>{
     try {
       const {verificationCode , email} = req.body
@@ -168,7 +167,6 @@ export const verifyOTP = async(req:Request , res:Response)=>{
       return res.status(500).send({ success: false, message: error });
     }
 }
-
 
 export const resetPassword = async(req:Request , res:Response)=>{
     try {
@@ -211,4 +209,3 @@ export const resetPassword = async(req:Request , res:Response)=>{
       return res.status(500).send({ success: false, message: error });
     }
 }
-

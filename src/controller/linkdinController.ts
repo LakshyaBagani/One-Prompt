@@ -10,13 +10,26 @@ export const userLogin = async (req: Request, res: Response) => {
     const REDIRECT_URI = process.env.LINKEDIN_REDIRECT_URI as string;
     const CLIENT_ID = process.env.CLIENT_ID as string;
 
+
+    const scopes = [
+      "openid",
+      "profile",
+      "email",
+      "w_member_social",
+      "r_member_social",
+      "rw_organization_admin",
+      "r_organization_social",
+      "r_organization_analytics",
+    ];
+
     const authURL = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(
       REDIRECT_URI
-    )}&scope=openid%20profile%20email%20w_member_social&state=${state}`;
+    )}&scope=${encodeURIComponent(scopes.join(" "))}&state=${state}`;
 
     res.redirect(authURL);
   } catch (error) {
-    res.status(500).send({ success: false, message: error });
+    console.error("LinkedIn Auth Error:", error);
+    res.status(500).send({ success: false, message: "LinkedIn Auth Failed" });
   }
 };
 
@@ -27,12 +40,14 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
     const httpsAgent = new https.Agent({ family: 4 });
 
     if (!userId) {
+      console.log("User not found");
       return res
         .status(404)
         .send({ success: false, message: "User not found" });
     }
 
     if (!code || typeof code !== "string") {
+      console.log("Missing authorization code");
       return res
         .status(400)
         .send({ success: false, message: "Missing authorization code" });
@@ -157,6 +172,18 @@ export const shareTextOnly = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: "Missing user credientials" });
     }
 
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      return res.status(400).json({ error: "User not found" });
+    }
+
+    if (user?.FreeCount >3) {
+      return res.status(400).json({ error: "Free post limit reached" });
+    }
+
     const platform = "Linkedin";
 
     if (!text?.trim()) {
@@ -219,7 +246,7 @@ export const shareTextOnly = async (req: AuthRequest, res: Response) => {
         postId: response.data.id,
       },
     });
-
+    
     console.log("User share log", share);
 
     return res.status(200).send({ success: true, data: response.data });
@@ -238,7 +265,18 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
     if (!userId) {
       return res.status(401).json({ message: "Unauthorized access" });
     }
+    
+    const users = await prisma.user.findUnique({
+      where: { id: userId },
+    });
 
+    if (!users) {
+      return res.status(400).json({ error: "User not found" });
+    }
+
+    if (users?.FreeCount >3) {
+      return res.status(400).json({ error: "Free post limit reached" });
+    }
     // Handle multiple files
     const files = req.files as Express.Multer.File[];
     if (!files || files.length === 0) {
@@ -391,6 +429,8 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
         postId: postRes.data.id,
       },
     });
+
+ 
 
     return res.status(200).send({
       success: true,

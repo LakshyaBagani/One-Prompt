@@ -21,11 +21,22 @@ const userLogin = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         const state = Math.random().toString(36).substring(2);
         const REDIRECT_URI = process.env.LINKEDIN_REDIRECT_URI;
         const CLIENT_ID = process.env.CLIENT_ID;
-        const authURL = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=openid%20profile%20email%20w_member_social&state=${state}`;
+        const scopes = [
+            "openid",
+            "profile",
+            "email",
+            "w_member_social",
+            "r_member_social",
+            "rw_organization_admin",
+            "r_organization_social",
+            "r_organization_analytics",
+        ];
+        const authURL = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=${encodeURIComponent(scopes.join(" "))}&state=${state}`;
         res.redirect(authURL);
     }
     catch (error) {
-        res.status(500).send({ success: false, message: error });
+        console.error("LinkedIn Auth Error:", error);
+        res.status(500).send({ success: false, message: "LinkedIn Auth Failed" });
     }
 });
 exports.userLogin = userLogin;
@@ -34,12 +45,17 @@ const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function*
         const code = req.query.code;
         const userId = req.userId;
         const httpsAgent = new https_1.default.Agent({ family: 4 });
+        console.log("User ID", userId);
+        console.log("Code", code);
+        console.log("httpsAgent", httpsAgent);
         if (!userId) {
+            console.log("User not found");
             return res
                 .status(404)
                 .send({ success: false, message: "User not found" });
         }
         if (!code || typeof code !== "string") {
+            console.log("Missing authorization code");
             return res
                 .status(400)
                 .send({ success: false, message: "Missing authorization code" });
@@ -146,6 +162,15 @@ const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* 
             console.log("Missing userrID");
             return res.status(400).json({ error: "Missing user credientials" });
         }
+        const user = yield db_1.default.user.findUnique({
+            where: { id: userId },
+        });
+        if (!user) {
+            return res.status(400).json({ error: "User not found" });
+        }
+        if ((user === null || user === void 0 ? void 0 : user.FreeCount) > 3) {
+            return res.status(400).json({ error: "Free post limit reached" });
+        }
         const platform = "Linkedin";
         if (!(text === null || text === void 0 ? void 0 : text.trim())) {
             return res
@@ -194,6 +219,7 @@ const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* 
                 userId: userId,
                 text: text,
                 platform,
+                postId: response.data.id,
             },
         });
         console.log("User share log", share);
@@ -212,6 +238,15 @@ const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, functi
         const platform = "Linkedin";
         if (!userId) {
             return res.status(401).json({ message: "Unauthorized access" });
+        }
+        const users = yield db_1.default.user.findUnique({
+            where: { id: userId },
+        });
+        if (!users) {
+            return res.status(400).json({ error: "User not found" });
+        }
+        if ((users === null || users === void 0 ? void 0 : users.FreeCount) > 3) {
+            return res.status(400).json({ error: "Free post limit reached" });
         }
         // Handle multiple files
         const files = req.files;
@@ -337,6 +372,7 @@ const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, functi
                 userId: userId,
                 text: caption,
                 platform,
+                postId: postRes.data.id,
             },
         });
         return res.status(200).send({

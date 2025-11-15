@@ -21,8 +21,8 @@ const generateToken = (UserId, res) => __awaiter(void 0, void 0, void 0, functio
     const token = jsonwebtoken_1.default.sign({ userId: UserId }, process.env.MY_SERCET_KEY, { expiresIn: '15d' });
     res.cookie("jwt", token, {
         maxAge: 15 * 24 * 60 * 60 * 1000,
-        httpOnly: true,
-        sameSite: "strict",
+        httpOnly: false,
+        sameSite: "lax",
         secure: false,
     });
     return token;

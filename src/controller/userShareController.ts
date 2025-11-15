@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import prisma from "../config/db";
+import { AuthRequest } from "../middleware/protectRoute";
 
 export const getAllUserShare = async (req: Request, res: Response) => {
   try {
@@ -27,3 +28,31 @@ export const getAllUserShare = async (req: Request, res: Response) => {
     res.status(500).send({ success: false, message: error });
   }
 };
+
+export const updatePostCount = async (req:AuthRequest , res:Response)=>{
+  try {
+    const userId  = req.userId;
+
+    if (!userId) {
+      return res.status(400).json({ error: "User ID is required" });
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      return res.status(400).json({ error: "User not found" });
+    }
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { FreeCount: user.FreeCount + 1 },
+    });
+
+    return res.status(200).json({ message: "Post count updated successfully" });
+  }
+  catch (error) {
+    res.status(500).send({ success: false, message: error });
+  }
+}
