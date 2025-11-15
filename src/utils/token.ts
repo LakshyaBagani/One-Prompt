@@ -12,7 +12,7 @@ const generateToken = async (UserId:number,res:Response) : Promise<string> =>{
     res.cookie("jwt",token,{
         maxAge: 15 * 24 * 60 * 60 * 1000,
 		httpOnly: true,
-		sameSite: "strict", 
+		sameSite: "lax", 
 		secure: false,
     })
     return token;

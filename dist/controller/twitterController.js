@@ -18,7 +18,7 @@ const db_1 = __importDefault(require("../config/db"));
 const redirectToXAuth = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     const client_id = process.env.X_CLIENT_ID;
     const redirect_uri = process.env.X_REDIRECT_URI;
-    const scope = encodeURIComponent("tweet.read tweet.write users.read offline.access");
+    const scope = encodeURIComponent("tweet.read tweet.write users.read like.read like.write retweet.read retweet.write offline.access");
     const state = Math.random().toString(36).substring(2);
     const authUrl = `https://twitter.com/i/oauth2/authorize?response_type=code&client_id=${client_id}&redirect_uri=${redirect_uri}&scope=${scope}&state=${state}`;
     res.redirect(authUrl);
@@ -78,6 +78,7 @@ const generateAccessToken = (req, res) => __awaiter(void 0, void 0, void 0, func
             });
             console.log("User not exists");
         }
+        return res.status(200).send({ success: true, message: "Access token generated successfully" });
     }
     catch (error) {
         return res.status(500).send({ success: false, message: error });
@@ -120,6 +121,17 @@ const shareTweet = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
         const user = yield db_1.default.twitterAccessToken.findUnique({
             where: { userId: userId },
         });
+        const users = yield db_1.default.user.findUnique({
+            where: { id: userId },
+        });
+        if (!users) {
+            return res
+                .status(404)
+                .send({ success: false, message: "User not found" });
+        }
+        if ((users === null || users === void 0 ? void 0 : users.FreeCount) > 3) {
+            return res.status(400).send({ success: false, message: "Free post limit reached" });
+        }
         if (!user) {
             return res
                 .status(404)
@@ -137,9 +149,12 @@ const shareTweet = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
                 .status(404)
                 .send({ success: false, message: "Expire time not found" });
         }
-        if (!accessToken || new Date() >= user.expiresAt) {
+        if (new Date() >= user.expiresAt) {
             let accessTokens = yield (0, exports.generateTokenFromRefreshToken)(userId);
             accessToken = accessTokens;
+        }
+        if (!text || text.length > 280) {
+            return res.status(400).send({ success: false, message: "Text must be 1-280 characters" });
         }
         const response = yield axios_1.default.post("https://api.twitter.com/2/tweets", { text }, {
             headers: {
@@ -152,6 +167,7 @@ const shareTweet = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
                 userId: userId,
                 text: text,
                 platform,
+                postId: response.data.id,
             },
         });
         return res.status(200).send({ success: true, data: response.data });
@@ -174,6 +190,17 @@ const shareImgWithTweet = (req, res) => __awaiter(void 0, void 0, void 0, functi
                 .status(404)
                 .send({ success: false, message: "User not found" });
         }
+        const users = yield db_1.default.user.findUnique({
+            where: { id: userId },
+        });
+        if (!users) {
+            return res
+                .status(404)
+                .send({ success: false, message: "User not found" });
+        }
+        if ((users === null || users === void 0 ? void 0 : users.FreeCount) > 3) {
+            return res.status(400).send({ success: false, message: "Free post limit reached" });
+        }
         let accessToken = yield (user === null || user === void 0 ? void 0 : user.accessToken);
         const expireAt = yield (user === null || user === void 0 ? void 0 : user.expiresAt);
         if (!accessToken) {
@@ -186,7 +213,7 @@ const shareImgWithTweet = (req, res) => __awaiter(void 0, void 0, void 0, functi
                 .status(404)
                 .send({ success: false, message: "Expire time not found" });
         }
-        if (!accessToken || new Date() >= user.expiresAt) {
+        if (new Date() >= user.expiresAt) {
             let accessTokens = yield (0, exports.generateTokenFromRefreshToken)(userId);
             accessToken = accessTokens;
         }
@@ -195,6 +222,9 @@ const shareImgWithTweet = (req, res) => __awaiter(void 0, void 0, void 0, functi
             return res
                 .status(400)
                 .send({ success: false, message: "No files provided" });
+        }
+        if (!text || text.length > 280) {
+            return res.status(400).send({ success: false, message: "Text must be 1-280 characters" });
         }
         if (files.length > 4) {
             return res.status(400).send({
@@ -247,6 +277,7 @@ const shareImgWithTweet = (req, res) => __awaiter(void 0, void 0, void 0, functi
                 userId: userId,
                 text: text,
                 platform,
+                postId: tweetResp.data.id,
             },
         });
         return res.status(200).send({ success: true, data: tweetResp.data });
