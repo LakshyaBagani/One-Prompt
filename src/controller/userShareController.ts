@@ -2,9 +2,9 @@ import { Request, Response } from "express";
 import prisma from "../config/db";
 import { AuthRequest } from "../middleware/protectRoute";
 
-export const getAllUserShare = async (req: Request, res: Response) => {
+export const getAllUserShare = async (req: AuthRequest, res: Response) => {
   try {
-    const { userId } = req.body;
+    const userId  = req.userId;
 
     if (!userId) {
       return res

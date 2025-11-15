@@ -16,7 +16,7 @@ exports.updatePostCount = exports.getAllUserShare = void 0;
 const db_1 = __importDefault(require("../config/db"));
 const getAllUserShare = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const { userId } = req.body;
+        const userId = req.userId;
         if (!userId) {
             return res
                 .status(404)

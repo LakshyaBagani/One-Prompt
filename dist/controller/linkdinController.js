@@ -45,9 +45,6 @@ const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function*
         const code = req.query.code;
         const userId = req.userId;
         const httpsAgent = new https_1.default.Agent({ family: 4 });
-        console.log("User ID", userId);
-        console.log("Code", code);
-        console.log("httpsAgent", httpsAgent);
         if (!userId) {
             console.log("User not found");
             return res
@@ -82,6 +79,7 @@ const getUsersAccess = (req, res) => __awaiter(void 0, void 0, void 0, function*
                 },
                 data: {
                     accessToken: newAccessToken,
+                    expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
                 },
             });
             console.log("User exists");
@@ -188,6 +186,22 @@ const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* 
                 .status(404)
                 .send({ success: false, message: "No LinkedIn record found" });
         }
+        // Check if token is valid and not expired
+        if (!userAccessToken.valid) {
+            return res
+                .status(401)
+                .send({ success: false, message: "LinkedIn access token is invalid. Please reconnect your account." });
+        }
+        if (new Date() >= userAccessToken.expiresAt) {
+            // Auto-invalidate expired token
+            yield db_1.default.linkedinAccessToken.update({
+                where: { userId: userId },
+                data: { valid: false },
+            });
+            return res
+                .status(401)
+                .send({ success: false, message: "LinkedIn access token has expired. Please reconnect your account." });
+        }
         const personUrn = linkedinInfo.urn;
         const httpsAgent = new https_1.default.Agent({ family: 4 });
         const payload = {
@@ -275,8 +289,27 @@ const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, functi
         const token = yield db_1.default.linkedinAccessToken.findUnique({
             where: { userId },
         });
-        const PERSON_URN = user === null || user === void 0 ? void 0 : user.urn;
-        const accessToken = token === null || token === void 0 ? void 0 : token.accessToken;
+        if (!user || !token) {
+            return res.status(404).send({ success: false, message: "No LinkedIn record found" });
+        }
+        // Check if token is valid and not expired
+        if (!token.valid) {
+            return res
+                .status(401)
+                .send({ success: false, message: "LinkedIn access token is invalid. Please reconnect your account." });
+        }
+        if (new Date() >= token.expiresAt) {
+            // Auto-invalidate expired token
+            yield db_1.default.linkedinAccessToken.update({
+                where: { userId },
+                data: { valid: false },
+            });
+            return res
+                .status(401)
+                .send({ success: false, message: "LinkedIn access token has expired. Please reconnect your account." });
+        }
+        const PERSON_URN = user.urn;
+        const accessToken = token.accessToken;
         // Process multiple files
         const uploadedAssets = [];
         for (const file of files) {
@@ -389,10 +422,21 @@ exports.imageAndTextShare = imageAndTextShare;
 const linkedinLoginStatus = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const userId = req.userId;
+        console.log("User ID", userId);
         const userAccess = yield db_1.default.linkedinAccessToken.findUnique({
             where: { userId },
         });
-        const status = userAccess === null || userAccess === void 0 ? void 0 : userAccess.valid;
+        const status = true;
+        console.log("User access", userAccess);
+        if (!userAccess) {
+            console.log("User not found");
+            return res.status(404).send({ success: false, message: "User not found" });
+        }
+        if (userAccess.expiresAt && new Date(userAccess.expiresAt) < new Date()) {
+            console.log("Token expired");
+            return res.status(200).send({ success: true, status: false });
+        }
+        console.log("Token valid");
         return res.status(200).send({ success: true, status: status });
     }
     catch (error) {
@@ -414,7 +458,8 @@ const invalidateExpiredTokens = () => __awaiter(void 0, void 0, void 0, function
         return result;
     }
     catch (error) {
-        return error;
+        console.error("Error invalidating expired tokens:", error);
+        throw error;
     }
 });
 exports.invalidateExpiredTokens = invalidateExpiredTokens;

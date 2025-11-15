@@ -17,8 +17,13 @@ const node_cron_1 = __importDefault(require("node-cron"));
 const linkdinController_1 = require("../controller/linkdinController");
 const tokenCronJob = () => {
     node_cron_1.default.schedule("0 0 * * *", () => __awaiter(void 0, void 0, void 0, function* () {
-        console.log("⏰ Running daily token validation...");
-        yield (0, linkdinController_1.invalidateExpiredTokens)();
+        try {
+            console.log("⏰ Running daily token validation...");
+            yield (0, linkdinController_1.invalidateExpiredTokens)();
+        }
+        catch (error) {
+            console.error("❌ Cron job failed to invalidate expired tokens:", error);
+        }
     }), {
         timezone: "UTC"
     });

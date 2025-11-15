@@ -2,7 +2,7 @@ import express from "express"
 import { getUsersAccess , getUserUrn , imageAndTextShare, linkedinLoginStatus, shareTextOnly, userLogin } from "../controller/linkdinController";
 import authProtect from "../middleware/protectRoute";
 import multer from "multer"
-import { getAllUserShare } from "../controller/userShareController";
+import { getAllUserShare  , updatePostCount} from "../controller/userShareController";
 
 const upload = multer({ 
   storage: multer.memoryStorage(),
@@ -29,7 +29,8 @@ router.get('/linkedin/token' , authProtect , getUsersAccess);
 router.post('/linkedin/info'  , authProtect , getUserUrn);
 router.post('/linkedin/textShare' , authProtect , shareTextOnly);
 router.post('/linkedin/imgVideoShare' , authProtect , upload.array("files", 10) , imageAndTextShare);
-router.get('/linkedin/allPosts' , authProtect , getAllUserShare);
-router.post('/linkedin/status' , authProtect , linkedinLoginStatus)
+router.get('/general/allPosts' , authProtect , getAllUserShare);
+router.post('/general/updatePostCount' , authProtect , updatePostCount);
+router.get('/linkedin/status' , authProtect , linkedinLoginStatus)
 
 export default router;

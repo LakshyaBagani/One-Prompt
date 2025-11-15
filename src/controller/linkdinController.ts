@@ -82,6 +82,7 @@ export const getUsersAccess = async (req: AuthRequest, res: Response) => {
         },
         data: {
           accessToken: newAccessToken,
+          expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
         },
       });
       console.log("User exists");
@@ -205,6 +206,24 @@ export const shareTextOnly = async (req: AuthRequest, res: Response) => {
         .send({ success: false, message: "No LinkedIn record found" });
     }
 
+    // Check if token is valid and not expired
+    if (!userAccessToken.valid) {
+      return res
+        .status(401)
+        .send({ success: false, message: "LinkedIn access token is invalid. Please reconnect your account." });
+    }
+
+    if (new Date() >= userAccessToken.expiresAt) {
+      // Auto-invalidate expired token
+      await prisma.linkedinAccessToken.update({
+        where: { userId: userId },
+        data: { valid: false },
+      });
+      return res
+        .status(401)
+        .send({ success: false, message: "LinkedIn access token has expired. Please reconnect your account." });
+    }
+
     const personUrn = linkedinInfo.urn;
     const httpsAgent = new https.Agent({ family: 4 });
 
@@ -307,8 +326,31 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
     const token = await prisma.linkedinAccessToken.findUnique({
       where: { userId },
     });
-    const PERSON_URN = user?.urn;
-    const accessToken = token?.accessToken;
+
+    if (!user || !token) {
+      return res.status(404).send({ success: false, message: "No LinkedIn record found" });
+    }
+
+    // Check if token is valid and not expired
+    if (!token.valid) {
+      return res
+        .status(401)
+        .send({ success: false, message: "LinkedIn access token is invalid. Please reconnect your account." });
+    }
+
+    if (new Date() >= token.expiresAt) {
+      // Auto-invalidate expired token
+      await prisma.linkedinAccessToken.update({
+        where: { userId },
+        data: { valid: false },
+      });
+      return res
+        .status(401)
+        .send({ success: false, message: "LinkedIn access token has expired. Please reconnect your account." });
+    }
+
+    const PERSON_URN = user.urn;
+    const accessToken = token.accessToken;
 
     // Process multiple files
     const uploadedAssets = [];
@@ -448,7 +490,16 @@ export const linkedinLoginStatus = async (req: AuthRequest, res: Response) => {
     const userAccess = await prisma.linkedinAccessToken.findUnique({
       where: { userId },
     });
-    const status = userAccess?.valid;
+    const status = true
+    if(!userAccess){
+      console.log("User not found");
+      return res.status(404).send({ success: false, message: "User not found" });
+    }
+
+    if(userAccess.expiresAt && new Date(userAccess.expiresAt) < new Date()){
+      console.log("Token expired");
+      return res.status(200).send({ success: true, status: false });
+    }
 
     return res.status(200).send({ success: true, status: status });
   } catch (error) {
@@ -469,6 +520,7 @@ export const invalidateExpiredTokens = async () => {
     });
     return result;
   } catch (error) {
-    return error;
+    console.error("Error invalidating expired tokens:", error);
+    throw error;
   }
 };

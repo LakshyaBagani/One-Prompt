@@ -32,6 +32,7 @@ router.get('/linkedin/token', protectRoute_1.default, linkdinController_1.getUse
 router.post('/linkedin/info', protectRoute_1.default, linkdinController_1.getUserUrn);
 router.post('/linkedin/textShare', protectRoute_1.default, linkdinController_1.shareTextOnly);
 router.post('/linkedin/imgVideoShare', protectRoute_1.default, upload.array("files", 10), linkdinController_1.imageAndTextShare);
-router.get('/linkedin/allPosts', protectRoute_1.default, userShareController_1.getAllUserShare);
-router.post('/linkedin/status', protectRoute_1.default, linkdinController_1.linkedinLoginStatus);
+router.get('/general/allPosts', protectRoute_1.default, userShareController_1.getAllUserShare);
+router.post('/general/updatePostCount', protectRoute_1.default, userShareController_1.updatePostCount);
+router.get('/linkedin/status', protectRoute_1.default, linkdinController_1.linkedinLoginStatus);
 exports.default = router;

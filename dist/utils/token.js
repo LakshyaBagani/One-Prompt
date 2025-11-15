@@ -19,11 +19,22 @@ const generateToken = (UserId, res) => __awaiter(void 0, void 0, void 0, functio
         throw new Error("JWT secret key undefined");
     }
     const token = jsonwebtoken_1.default.sign({ userId: UserId }, process.env.MY_SERCET_KEY, { expiresIn: '15d' });
+    // Determine sameSite and secure based on environment
+    const isProduction = process.env.NODE_ENV === 'production';
+    const sameSite = isProduction ? 'none' : 'lax';
+    const secure = isProduction;
     res.cookie("jwt", token, {
-        maxAge: 15 * 24 * 60 * 60 * 1000,
-        httpOnly: false,
-        sameSite: "lax",
-        secure: false,
+        maxAge: 15 * 24 * 60 * 60 * 1000, // 15 days
+        httpOnly: true,
+        sameSite: sameSite,
+        secure: secure,
+        path: '/', // Ensure cookie is available for all paths
+    });
+    console.log("Token generated and cookie set:", {
+        token: token.substring(0, 20) + "...",
+        sameSite,
+        secure,
+        httpOnly: true
     });
     return token;
 });
