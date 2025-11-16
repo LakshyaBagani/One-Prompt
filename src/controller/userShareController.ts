@@ -17,6 +17,12 @@ export const getAllUserShare = async (req: AuthRequest, res: Response) => {
       orderBy: { createdAt: "desc" },
     });
 
+
+    if(usershare.length === 0) {
+      return res.status(200).send({ success: true, userShare: [], message: "No user share found" });
+    }
+
+
     return res
       .status(200)
       .send({

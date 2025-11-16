@@ -12,13 +12,15 @@ dotenv.config();
 const app = express();
 
 app.use(cors({
-  origin: [
-    "https://one-prompt-forntend.netlify.app",
-    "http://localhost:8080"
-  ], // Multiple allowed origins
-  credentials: true,
+  origin: (origin, callback) => {
+    // Allow ALL origins - this function dynamically accepts any origin
+    // This is the ONLY way to allow all origins while using credentials: true
+    callback(null, true);
+  },
+  credentials: true, // Required for cookies/JWT tokens
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+  exposedHeaders: ["Set-Cookie"],
 }));
 
 

@@ -10,21 +10,22 @@ export const userLogin = async (req: Request, res: Response) => {
     const REDIRECT_URI = process.env.LINKEDIN_REDIRECT_URI as string;
     const CLIENT_ID = process.env.CLIENT_ID as string;
 
+    console.log("Redirect URI", REDIRECT_URI);
+    console.log("Client ID", CLIENT_ID);
 
     const scopes = [
       "openid",
       "profile",
       "email",
-      "w_member_social",
-      "r_member_social",
-      "rw_organization_admin",
-      "r_organization_social",
-      "r_organization_analytics",
+      "w_member_social"
     ];
+    
 
     const authURL = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(
       REDIRECT_URI
     )}&scope=${encodeURIComponent(scopes.join(" "))}&state=${state}`;
+
+    console.log("Auth URL", authURL);
 
     res.redirect(authURL);
   } catch (error) {
@@ -181,8 +182,12 @@ export const shareTextOnly = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: "User not found" });
     }
 
-    if (user?.FreeCount >3) {
+    if (user.Subscription === "FREE" && user?.FreeCount >3) {
       return res.status(400).json({ error: "Free post limit reached" });
+    }
+
+    if(user.Subscription === "PROFESSIONAL" && user?.FreeCount >30) {
+      return res.status(400).json({ error: "Premium post limit reached" });
     }
 
     const platform = "Linkedin";
@@ -293,8 +298,12 @@ export const imageAndTextShare = async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: "User not found" });
     }
 
-    if (users?.FreeCount >3) {
+    if (users.Subscription === "FREE" && users?.FreeCount >3) {
       return res.status(400).json({ error: "Free post limit reached" });
+    }
+
+    if(users.Subscription === "PROFESSIONAL" && users?.FreeCount >30) {
+      return res.status(400).json({ error: "Premium post limit reached" });
     }
     // Handle multiple files
     const files = req.files as Express.Multer.File[];

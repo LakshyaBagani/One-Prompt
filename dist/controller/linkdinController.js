@@ -21,17 +21,16 @@ const userLogin = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         const state = Math.random().toString(36).substring(2);
         const REDIRECT_URI = process.env.LINKEDIN_REDIRECT_URI;
         const CLIENT_ID = process.env.CLIENT_ID;
+        console.log("Redirect URI", REDIRECT_URI);
+        console.log("Client ID", CLIENT_ID);
         const scopes = [
             "openid",
             "profile",
             "email",
-            "w_member_social",
-            "r_member_social",
-            "rw_organization_admin",
-            "r_organization_social",
-            "r_organization_analytics",
+            "w_member_social"
         ];
         const authURL = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=${encodeURIComponent(scopes.join(" "))}&state=${state}`;
+        console.log("Auth URL", authURL);
         res.redirect(authURL);
     }
     catch (error) {
@@ -166,8 +165,11 @@ const shareTextOnly = (req, res) => __awaiter(void 0, void 0, void 0, function* 
         if (!user) {
             return res.status(400).json({ error: "User not found" });
         }
-        if ((user === null || user === void 0 ? void 0 : user.FreeCount) > 3) {
+        if (user.Subscription === "FREE" && (user === null || user === void 0 ? void 0 : user.FreeCount) > 3) {
             return res.status(400).json({ error: "Free post limit reached" });
+        }
+        if (user.Subscription === "PROFESSIONAL" && (user === null || user === void 0 ? void 0 : user.FreeCount) > 30) {
+            return res.status(400).json({ error: "Premium post limit reached" });
         }
         const platform = "Linkedin";
         if (!(text === null || text === void 0 ? void 0 : text.trim())) {
@@ -259,8 +261,11 @@ const imageAndTextShare = (req, res) => __awaiter(void 0, void 0, void 0, functi
         if (!users) {
             return res.status(400).json({ error: "User not found" });
         }
-        if ((users === null || users === void 0 ? void 0 : users.FreeCount) > 3) {
+        if (users.Subscription === "FREE" && (users === null || users === void 0 ? void 0 : users.FreeCount) > 3) {
             return res.status(400).json({ error: "Free post limit reached" });
+        }
+        if (users.Subscription === "PROFESSIONAL" && (users === null || users === void 0 ? void 0 : users.FreeCount) > 30) {
+            return res.status(400).json({ error: "Premium post limit reached" });
         }
         // Handle multiple files
         const files = req.files;
@@ -422,12 +427,10 @@ exports.imageAndTextShare = imageAndTextShare;
 const linkedinLoginStatus = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const userId = req.userId;
-        console.log("User ID", userId);
         const userAccess = yield db_1.default.linkedinAccessToken.findUnique({
             where: { userId },
         });
         const status = true;
-        console.log("User access", userAccess);
         if (!userAccess) {
             console.log("User not found");
             return res.status(404).send({ success: false, message: "User not found" });
@@ -436,7 +439,6 @@ const linkedinLoginStatus = (req, res) => __awaiter(void 0, void 0, void 0, func
             console.log("Token expired");
             return res.status(200).send({ success: true, status: false });
         }
-        console.log("Token valid");
         return res.status(200).send({ success: true, status: status });
     }
     catch (error) {

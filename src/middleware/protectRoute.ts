@@ -8,23 +8,15 @@ interface AuthRequest extends Request {
 
 const authProtect = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    // Try to get token from cookies first, then from Authorization header as fallback
+   
     let token = req.cookies?.jwt;
     
-    // Fallback: Check Authorization header if cookie is not available
     if (!token && req.headers.authorization) {
       const authHeader = req.headers.authorization;
       if (authHeader.startsWith('Bearer ')) {
         token = authHeader.substring(7);
       }
     }
-    
-    console.log("Token check:", {
-      hasCookie: !!req.cookies?.jwt,
-      hasAuthHeader: !!req.headers.authorization,
-      tokenFound: !!token,
-      cookies: req.cookies
-    });
   
     if (!process.env.MY_SERCET_KEY) {
       throw new Error("JWT secret key undefined");
@@ -37,7 +29,6 @@ const authProtect = async (req: AuthRequest, res: Response, next: NextFunction) 
 
     const decode = jwt.verify(token, process.env.MY_SERCET_KEY) as { userId: number };
     req.userId = decode.userId;
-    console.log("Token verified successfully for userId:", decode.userId);
 
     next();
   } catch (error) {

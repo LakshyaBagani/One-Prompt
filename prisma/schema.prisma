@@ -9,15 +9,18 @@ datasource db {
 }
 
 model User {
-  id         Int         @id @default(autoincrement())
-  email      String      @unique
-  password   String
-  name       String
-  isVerified Boolean     @default(false)
-  OTPCode    String      @default("")
-  shares     UserShare[]
-  Subscription String @default("FREE")
-  FreeCount  Int       @default(0)
+  id                  Int                  @id @default(autoincrement())
+  email               String               @unique
+  password            String
+  name                String
+  isVerified          Boolean              @default(false)
+  OTPCode             String               @default("")
+  shares              UserShare[]
+  Subscription        String               @default("FREE")
+  FreeCount           Int                  @default(0)
+  linkedinData        linkedinData?
+  linkedinAccessToken LinkedinAccessToken?
+  twitterAccessToken  TwitterAccessToken?
 }
 
 model linkedinData {
@@ -27,6 +30,7 @@ model linkedinData {
   picture String?
   name    String?
   userId  Int     @unique
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model LinkedinAccessToken {
@@ -36,6 +40,7 @@ model LinkedinAccessToken {
   valid       Boolean  @default(true)
   generatedAt DateTime @default(now())
   expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 
@@ -57,4 +62,5 @@ model TwitterAccessToken {
   valid       Boolean  @default(true)
   generatedAt DateTime @default(now())
   expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

@@ -26,6 +26,9 @@ const getAllUserShare = (req, res) => __awaiter(void 0, void 0, void 0, function
             where: { userId },
             orderBy: { createdAt: "desc" },
         });
+        if (usershare.length === 0) {
+            return res.status(200).send({ success: true, userShare: [], message: "No user share found" });
+        }
         return res
             .status(200)
             .send({
