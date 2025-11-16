@@ -25,7 +25,7 @@ model User {
 
 model linkedinData {
   id      Int     @id @default(autoincrement())
-  urn     String  
+  urn     String
   email   String
   picture String?
   name    String?
@@ -43,7 +43,6 @@ model LinkedinAccessToken {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
-
 model UserShare {
   id        Int      @id @default(autoincrement())
   userId    Int
@@ -55,12 +54,12 @@ model UserShare {
 }
 
 model TwitterAccessToken {
-  id          Int      @id @default(autoincrement())
-  userId      Int      @unique
-  accessToken String   @unique
-  refreshToken String  @unique
-  valid       Boolean  @default(true)
-  generatedAt DateTime @default(now())
-  expiresAt   DateTime
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           Int      @id @default(autoincrement())
+  userId       Int      @unique
+  accessToken  String   @unique
+  refreshToken String   @unique
+  valid        Boolean  @default(true)
+  generatedAt  DateTime @default(now())
+  expiresAt    DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
