@@ -1,0 +1,93 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
+All colors MUST be HSL.
+*/
+
+@layer base {
+  :root {
+    /* OnePrompt Dark Theme Design System */
+    --background: 225 25% 8%;
+    --foreground: 220 8% 95%;
+    
+    /* Glass morphism and card backgrounds */
+    --card: 225 20% 12%;
+    --card-foreground: 220 8% 95%;
+    --glass: 225 20% 15% / 0.8;
+    --glass-border: 220 15% 25% / 0.3;
+    
+    --popover: 225 25% 10%;
+    --popover-foreground: 220 8% 95%;
+    
+    /* Brand colors - Cyan/Teal theme */
+    --primary: 190 100% 55%;
+    --primary-foreground: 225 25% 8%;
+    --primary-glow: 190 100% 70%;
+    --primary-dark: 190 80% 35%;
+    
+    /* Secondary purple accent */
+    --secondary: 260 40% 20%;
+    --secondary-foreground: 220 8% 95%;
+    --accent: 190 60% 45%;
+    --accent-foreground: 225 25% 8%;
+    
+    /* Muted colors for subtle elements */
+    --muted: 225 15% 18%;
+    --muted-foreground: 220 8% 65%;
+    
+    /* Status colors */
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 220 8% 95%;
+    --success: 140 60% 55%;
+    --success-foreground: 225 25% 8%;
+    --warning: 45 90% 60%;
+    --warning-foreground: 225 25% 8%;
+    
+    /* Border and input styling */
+    --border: 225 15% 25%;
+    --input: 225 20% 16%;
+    --ring: 190 100% 55%;
+    
+    /* Gradients */
+    --gradient-primary: linear-gradient(135deg, hsl(var(--primary)), hsl(var(--primary-glow)));
+    --gradient-background: linear-gradient(180deg, hsl(225 25% 8%), hsl(225 30% 6%));
+    --gradient-card: linear-gradient(145deg, hsl(225 20% 12%), hsl(225 15% 10%));
+    --gradient-glass: linear-gradient(145deg, 
+      hsl(225 20% 15% / 0.8), 
+      hsl(225 15% 12% / 0.6)
+    );
+    
+    /* Shadows and effects */
+    --shadow-glass: 0 8px 32px hsl(var(--primary) / 0.15);
+    --shadow-card: 0 4px 20px hsl(225 25% 4% / 0.5);
+    --shadow-glow: 0 0 40px hsl(var(--primary) / 0.3);
+    
+    /* Sidebar design */
+    --sidebar-background: 225 25% 9%;
+    --sidebar-foreground: 220 8% 90%;
+    --sidebar-primary: 190 100% 55%;
+    --sidebar-primary-foreground: 225 25% 8%;
+    --sidebar-accent: 225 20% 15%;
+    --sidebar-accent-foreground: 220 8% 90%;
+    --sidebar-border: 225 15% 20%;
+    --sidebar-ring: 190 100% 55%;
+    
+    /* Animation timing */
+    --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    --transition-bounce: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    
+    --radius: 0.75rem;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}
