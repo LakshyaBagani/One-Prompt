@@ -58,19 +58,13 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := db.Connect(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-
 	cmd := "serve"
 	if len(args) > 0 {
 		cmd = args[0]
 	}
 	switch cmd {
 	case "migrate":
-		applied, err := db.Migrate(ctx, pool, migrations.FS, log)
+		applied, err := migrate(ctx, cfg, log)
 		if err != nil {
 			return err
 		}
@@ -82,10 +76,18 @@ func run(args []string) error {
 	}
 
 	if cfg.AutoMigrate {
-		if _, err := db.Migrate(ctx, pool, migrations.FS, log); err != nil {
+		if _, err := migrate(ctx, cfg, log); err != nil {
 			return err
 		}
 	}
+
+	pool, err := db.ConnectWith(ctx, cfg.DatabaseURL, db.PoolOptions{MaxConns: int32(cfg.DBMaxConns), ExecMode: cfg.DBQueryExecMode})
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	log.Info("database connected", "pooler", db.IsTransactionPooler(cfg.DatabaseURL), "max_conns", pool.Config().MaxConns,
+		"exec_mode", pool.Config().ConnConfig.DefaultQueryExecMode.String())
 
 	store := db.NewStore(pool)
 	tokens := auth.NewTokens(cfg.JWTSecret)
@@ -163,6 +165,24 @@ func run(args []string) error {
 	wg.Wait()
 	log.Info("stopped")
 	return nil
+}
+
+// migrate applies pending migrations over DIRECT_URL when it is set. The
+// migrator holds a session-level advisory lock for the whole run, which a
+// transaction pooler (Neon's PgBouncer) cannot keep on one server session.
+func migrate(ctx context.Context, cfg *config.Config, log *slog.Logger) ([]string, error) {
+	url := cfg.DatabaseURL
+	if cfg.DirectURL != "" {
+		url = cfg.DirectURL
+	} else if db.IsTransactionPooler(url) {
+		log.Warn("migrating through a transaction pooler; set DIRECT_URL to the direct connection so the migration lock holds")
+	}
+	pool, err := db.ConnectWith(ctx, url, db.PoolOptions{MaxConns: 2, ExecMode: cfg.DBQueryExecMode})
+	if err != nil {
+		return nil, fmt.Errorf("migration connection: %w", err)
+	}
+	defer pool.Close()
+	return db.Migrate(ctx, pool, migrations.FS, log)
 }
 
 func newLogger(cfg *config.Config) *slog.Logger {

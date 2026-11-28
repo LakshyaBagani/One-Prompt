@@ -48,7 +48,9 @@ All settings are environment variables (or `server/.env`); [`server/.env.example
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Postgres URL. Prisma-style `?schema=` is understood. |
+| `DATABASE_URL` | Postgres URL. Prisma-style `?schema=` is understood. On Neon, use the pooled host (`ep-…-pooler…`). |
+| `DIRECT_URL` | Direct (unpooled) URL used only for migrations, which hold a session advisory lock that a transaction pooler cannot keep. |
+| `DB_MAX_CONNS`, `DB_QUERY_EXEC_MODE` | Pool size per instance (default 5). Exec mode `auto` switches pgx to `cache_describe` behind a transaction pooler, so no named prepared statements are needed. |
 | `MY_SERCET_KEY` | JWT signing secret (`JWT_SECRET` is also accepted). |
 | `PORT`, `NODE_ENV` | Listen port; `production` makes the session cookie `SameSite=None; Secure`. |
 | `CLIENT_URL` | Frontend origin, used in password-reset links. |
@@ -73,6 +75,8 @@ The schema lives in plain SQL in [`server/migrations`](server/migrations) and is
 ```sh
 go run ./cmd/api migrate
 ```
+
+**Neon.** The production database is the Neon project "One-Prompt" (branch `production`). `DATABASE_URL` is the pooled connection (PgBouncer, transaction mode) and `DIRECT_URL` the direct one. The migrator and `AUTO_MIGRATE` use `DIRECT_URL` when it is set. The server detects the pooled host and uses pgx's `cache_describe` mode: each query is sent as an unnamed Parse/Bind/Execute in one round trip, so nothing depends on a prepared statement surviving on one server session. `sslmode=require` and `channel_binding=require` from the Neon string are passed to pgx unchanged (pgx then requires SCRAM-SHA-256-PLUS). The pool stays small (`DB_MAX_CONNS=5`) and idle connections close after 5 minutes so the compute can scale to zero.
 
 ## Tests
 

@@ -25,16 +25,27 @@ type OAuthApp struct {
 func (a OAuthApp) Configured() bool { return a.ClientID != "" && a.RedirectURI != "" }
 
 type Config struct {
-	Port          string
-	Env           string // NODE_ENV: "production" switches cookies to SameSite=None; Secure
-	DatabaseURL   string
-	JWTSecret     string
-	CORSOrigins   []string // empty = reflect any origin (the Node behaviour)
-	PublicBaseURL string   // where /uploads is reachable from the internet (Threads/Instagram fetch media from it)
-	ClientURL     string   // frontend origin, used in password-reset links
-	UploadsDir    string
-	AutoMigrate   bool
-	TrustProxy    bool
+	Port        string
+	Env         string // NODE_ENV: "production" switches cookies to SameSite=None; Secure
+	DatabaseURL string
+	// DirectURL is a direct (unpooled) connection used for migrations,
+	// which need a session-level advisory lock that a transaction pooler
+	// cannot hold. Empty means migrate over DatabaseURL.
+	DirectURL string
+	// DBMaxConns caps the pool (DB_MAX_CONNS, default 5). A pooler such as
+	// Neon's PgBouncer multiplexes many clients, so each instance keeps a
+	// small pool.
+	DBMaxConns int
+	// DBQueryExecMode is the pgx query exec mode (DB_QUERY_EXEC_MODE);
+	// "auto" picks one that works through a transaction pooler.
+	DBQueryExecMode string
+	JWTSecret       string
+	CORSOrigins     []string // empty = reflect any origin (the Node behaviour)
+	PublicBaseURL   string   // where /uploads is reachable from the internet (Threads/Instagram fetch media from it)
+	ClientURL       string   // frontend origin, used in password-reset links
+	UploadsDir      string
+	AutoMigrate     bool
+	TrustProxy      bool
 
 	LinkedIn  OAuthApp
 	X         OAuthApp
@@ -85,16 +96,18 @@ func (c *Config) IsProduction() bool { return c.Env == "production" }
 // Load reads the configuration from the environment.
 func Load() (*Config, error) {
 	c := &Config{
-		Port:          get("PORT", "3000"),
-		Env:           get("NODE_ENV", "development"),
-		DatabaseURL:   os.Getenv("DATABASE_URL"),
-		JWTSecret:     first(os.Getenv("MY_SERCET_KEY"), os.Getenv("JWT_SECRET")),
-		CORSOrigins:   splitList(os.Getenv("CORS_ORIGINS")),
-		PublicBaseURL: strings.TrimRight(get("PUBLIC_BASE_URL", "http://localhost:3000"), "/"),
-		ClientURL:     strings.TrimRight(get("CLIENT_URL", "http://localhost:8080"), "/"),
-		UploadsDir:    get("UPLOADS_DIR", "uploads"),
-		AutoMigrate:   getBool("AUTO_MIGRATE", true),
-		TrustProxy:    getBool("TRUST_PROXY", false),
+		Port:            get("PORT", "3000"),
+		Env:             get("NODE_ENV", "development"),
+		DatabaseURL:     os.Getenv("DATABASE_URL"),
+		DirectURL:       first(os.Getenv("DIRECT_URL"), os.Getenv("DATABASE_DIRECT_URL")),
+		DBQueryExecMode: get("DB_QUERY_EXEC_MODE", "auto"),
+		JWTSecret:       first(os.Getenv("MY_SERCET_KEY"), os.Getenv("JWT_SECRET")),
+		CORSOrigins:     splitList(os.Getenv("CORS_ORIGINS")),
+		PublicBaseURL:   strings.TrimRight(get("PUBLIC_BASE_URL", "http://localhost:3000"), "/"),
+		ClientURL:       strings.TrimRight(get("CLIENT_URL", "http://localhost:8080"), "/"),
+		UploadsDir:      get("UPLOADS_DIR", "uploads"),
+		AutoMigrate:     getBool("AUTO_MIGRATE", true),
+		TrustProxy:      getBool("TRUST_PROXY", false),
 
 		LinkedIn:  OAuthApp{os.Getenv("CLIENT_ID"), os.Getenv("CLIENT_SECRET"), os.Getenv("LINKEDIN_REDIRECT_URI")},
 		X:         OAuthApp{os.Getenv("X_CLIENT_ID"), os.Getenv("X_CLIENT_SECRET"), os.Getenv("X_REDIRECT_URI")},
@@ -127,6 +140,9 @@ func Load() (*Config, error) {
 	}
 
 	var err error
+	if c.DBMaxConns, err = getInt("DB_MAX_CONNS", 5); err != nil {
+		return nil, err
+	}
 	if c.SMTPPort, err = getInt("SMTP_PORT", 587); err != nil {
 		return nil, err
 	}

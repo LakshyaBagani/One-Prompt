@@ -61,3 +61,19 @@ func TestLegacyEnvNames(t *testing.T) {
 		t.Fatalf("config = %+v", c)
 	}
 }
+
+func TestDatabaseSettings(t *testing.T) {
+	t.Setenv("DIRECT_URL", "postgresql://u@direct.example.com/db")
+	t.Setenv("DB_MAX_CONNS", "3")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DirectURL != "postgresql://u@direct.example.com/db" || c.DBMaxConns != 3 || c.DBQueryExecMode != "auto" {
+		t.Fatalf("db settings = %q %d %q", c.DirectURL, c.DBMaxConns, c.DBQueryExecMode)
+	}
+	t.Setenv("DB_MAX_CONNS", "many")
+	if _, err := Load(); err == nil {
+		t.Fatal("a non-numeric DB_MAX_CONNS must be refused")
+	}
+}
