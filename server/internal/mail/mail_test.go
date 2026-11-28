@@ -25,6 +25,12 @@ func TestSenderSelection(t *testing.T) {
 	if !strings.Contains(buf.String(), "verification code 123456") {
 		t.Errorf("dev log = %s", buf.String())
 	}
+	if !Available(dev) || !Available(New(SMTPConfig{User: "u", Password: "p", From: "f@x.io"}, false, log)) {
+		t.Error("SMTP and the dev logger can deliver email")
+	}
+	if Available(New(SMTPConfig{}, false, log)) || Available(nil) {
+		t.Error("no credentials and no dev flag: email is not available")
+	}
 }
 
 func TestMessageFormat(t *testing.T) {

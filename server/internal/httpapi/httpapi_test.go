@@ -56,9 +56,16 @@ type harness struct {
 	mock  *testutil.Mock
 	mail  *captureMail
 	cfg   *config.Config
+	srv   *Server
 }
 
 func newHarness(t *testing.T, tweak ...func(*config.Config)) *harness {
+	t.Helper()
+	return newHarnessWithMail(t, nil, tweak...)
+}
+
+// newHarnessWithMail uses sender for email instead of the capturing fake.
+func newHarnessWithMail(t *testing.T, sender mail.Sender, tweak ...func(*config.Config)) *harness {
 	t.Helper()
 	pool := testutil.NewDB(t)
 	store := db.NewStore(pool)
@@ -87,6 +94,10 @@ func newHarness(t *testing.T, tweak ...func(*config.Config)) *harness {
 	}
 	srv.AI = ai.NewClient(ai.Config{OpenRouterKey: cfg.OpenRouterAPIKey, OpenRouterModel: cfg.OpenRouterModel, OpenAIKey: cfg.OpenAIAPIKey, OpenAIModel: cfg.OpenAIModel, Backoff: time.Millisecond}, hc)
 	srv.Engine = &ai.Engine{Model: srv.AI, Log: testutil.Logger()}
+	if sender != nil {
+		srv.Mail = sender
+	}
+	h.srv = srv
 	h.ts = httptest.NewServer(srv.Handler())
 	t.Cleanup(h.ts.Close)
 	mediaStore.BaseURL = h.ts.URL
@@ -880,5 +891,92 @@ func TestConnectUnconfiguredPlatformReturnsToDashboard(t *testing.T) {
 	loc, _ := url.Parse(r.raw.Header.Get("Location"))
 	if r.status != 302 || loc.Host != "app.test" || loc.Path != "/dashboard" || loc.Query().Get("error") != "not_configured" || !strings.Contains(loc.Query().Get("error_description"), "Threads is not set up") {
 		t.Fatalf("got %d %s", r.status, loc)
+	}
+}
+
+func TestNoEmailMeansSignupAndResetSaySo(t *testing.T) {
+	ok := newHarness(t)
+	r := ok.do("GET", "/auth/options", nil, "")
+	if r.status != 200 || r.body["emailVerification"] != true || r.body["signup"] != true {
+		t.Fatalf("options with email = %d %v", r.status, r.body)
+	}
+
+	h := newHarnessWithMail(t, mail.New(mail.SMTPConfig{}, false, testutil.Logger()))
+	// An account created while email worked.
+	hash, _ := auth.HashPassword("Str0ng#Pass")
+	if _, err := h.store.CreateUser(context.Background(), "Before", "before@example.com", hash); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.MarkVerified(context.Background(), "before@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	r = h.do("GET", "/auth/options", nil, "")
+	if r.status != 200 || r.body["emailVerification"] != false || r.body["signup"] != false || r.body["passwordReset"] != false ||
+		!strings.Contains(r.msg(), "isn't available yet") {
+		t.Fatalf("options without email = %d %v", r.status, r.body)
+	}
+	h.expect(h.do("POST", "/auth/signup", map[string]any{"name": "New User", "email": "new@example.com", "password": "Str0ng#Pass"}, ""), 503, msgSignupUnavailable)
+	h.expect(h.do("POST", "/auth/login", map[string]any{"email": "new@example.com", "password": "Str0ng#Pass"}, ""), 404, "User does not exists")
+	h.expect(h.do("POST", "/auth/otp", map[string]any{"email": "before@example.com"}, ""), 503, msgOTPUnavailable)
+	// Same answer for an unknown address: nothing to learn about accounts.
+	h.expect(h.do("POST", "/auth/resetPassword", map[string]any{"email": "before@example.com"}, ""), 503, msgResetUnavailable)
+	h.expect(h.do("POST", "/auth/resetPassword", map[string]any{"email": "nobody@example.com"}, ""), 503, msgResetUnavailable)
+	// Existing accounts still sign in.
+	h.expect(h.do("POST", "/auth/login", map[string]any{"email": "before@example.com", "password": "Str0ng#Pass"}, ""), 200, "User logged in successfully")
+}
+
+func TestConnectionsReportUnconfiguredPlatforms(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) { c.Threads = config.OAuthApp{}; c.X = config.OAuthApp{RedirectURI: "http://app.test/dashboard"} })
+	token := h.signup("conf@example.com")
+	r := h.do("GET", "/access/general/connections", nil, token)
+	h.expect(r, 200, "")
+	conns := r.body["connections"].(map[string]any)
+	want := map[string]bool{"linkedin": true, "twitter": false, "threads": false, "instagram": true, "reddit": true}
+	for p, configured := range want {
+		c := conns[p].(map[string]any)
+		if c["configured"] != configured || c["connected"] != false {
+			t.Errorf("%s = %v, want configured=%v", p, c, configured)
+		}
+	}
+}
+
+func TestDrafts(t *testing.T) {
+	h := newHarness(t)
+	token := h.signup("drafts@example.com")
+	h.expect(h.do("POST", "/access/general/drafts", map[string]any{"platform": "myspace", "text": "x"}, token), 400, "Unsupported platform: myspace")
+	h.expect(h.do("POST", "/access/general/drafts", map[string]any{"platform": "linkedin", "text": "  "}, token), 400, "A draft needs some text")
+	h.expect(h.do("POST", "/access/general/drafts", map[string]any{"platform": "twitter", "text": strings.Repeat("a", 281)}, token), 400, "X posts are limited to 280 characters")
+	h.expect(h.do("POST", "/access/general/drafts", map[string]any{"platform": "linkedin", "text": "x"}, ""), 401, "No token provided")
+
+	// No connected account is needed.
+	r := h.do("POST", "/access/general/drafts", map[string]any{"platform": "linkedin", "text": "Draft for later"}, token)
+	h.expect(r, 201, "Draft saved")
+	sp := r.body["scheduledPost"].(map[string]any)
+	id := int(sp["id"].(float64))
+	if sp["status"] != "draft" || sp["text"] != "Draft for later" || sp["platform"] != "linkedin" {
+		t.Fatalf("draft = %v", sp)
+	}
+	r = h.do("POST", "/access/general/drafts", map[string]any{"platform": "reddit", "title": "Only a title", "subreddit": "r/golang"}, token)
+	h.expect(r, 201, "Draft saved")
+	if rd := r.body["scheduledPost"].(map[string]any); rd["title"] != "Only a title" || rd["subreddit"] != "golang" {
+		t.Fatalf("reddit draft = %v", rd)
+	}
+
+	list := h.do("GET", "/access/general/scheduled", nil, token)
+	if posts := list.body["scheduledPosts"].([]any); len(posts) != 2 {
+		t.Fatalf("scheduled list = %v", list.body)
+	}
+	// The scheduler never claims a draft, however old.
+	claimed, err := h.store.ClaimDuePosts(context.Background(), time.Now().Add(48*time.Hour), 10)
+	if err != nil || len(claimed) != 0 {
+		t.Fatalf("claimed = %v, %v", claimed, err)
+	}
+	h.expect(h.do("PATCH", fmt.Sprintf("/access/general/scheduled/%d", id), map[string]any{"text": "edit"}, token), 409, "")
+
+	other := h.signup("other-drafts@example.com")
+	h.expect(h.do("DELETE", fmt.Sprintf("/access/general/scheduled/%d", id), nil, other), 404, "Scheduled post not found")
+	h.expect(h.do("DELETE", fmt.Sprintf("/access/general/scheduled/%d", id), nil, token), 200, "")
+	if posts := h.do("GET", "/access/general/scheduled", nil, token).body["scheduledPosts"].([]any); len(posts) != 1 {
+		t.Fatalf("after delete = %v", posts)
 	}
 }

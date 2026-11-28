@@ -3,3 +3,5 @@ uploads/
 bin/
 *.test
 internal/ai/bench/out/
+# Production demo login (email and password), kept out of git
+demo-account.local.txt

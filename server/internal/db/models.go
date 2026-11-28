@@ -99,6 +99,9 @@ const (
 	StatusPublishing = "publishing"
 	StatusPublished  = "published"
 	StatusFailed     = "failed"
+	// StatusDraft is a post the user saved without a time. The scheduler
+	// only claims "scheduled" rows, so a draft is never published.
+	StatusDraft = "draft"
 )
 
 // ScheduledPost is a row of "ScheduledPost".

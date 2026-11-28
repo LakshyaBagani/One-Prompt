@@ -61,6 +61,13 @@ type unconfigured struct{}
 
 func (unconfigured) Send(context.Context, Message) error { return ErrNotConfigured }
 
+// Available reports whether s can deliver email (SMTP or the dev logger).
+// Without it there is no way to verify an address or reset a password.
+func Available(s Sender) bool {
+	_, off := s.(unconfigured)
+	return s != nil && !off
+}
+
 type devLogger struct{ log *slog.Logger }
 
 func (d *devLogger) Send(_ context.Context, m Message) error {

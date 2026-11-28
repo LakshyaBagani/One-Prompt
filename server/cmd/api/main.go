@@ -115,8 +115,14 @@ func run(args []string) error {
 		Mail:  mail.New(mail.SMTPConfig{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SenderEmail}, cfg.DevLogEmailCodes && !cfg.IsProduction(), log),
 		OAuth: oauthClient, Publisher: publisher, AI: aiClient, Engine: aiEngine, Media: mediaStore, Log: log,
 	}
+	if !mail.Available(api.Mail) {
+		log.Warn("email not configured: sign-up, verification codes and password reset by email are unavailable (set SMPT_USER, SMPT_PASSWORD and SENDER_EMAIL)")
+	}
+	if cfg.IsProduction() && len(cfg.CORSOrigins) == 0 {
+		log.Warn("CORS_ORIGINS is empty in production: every origin is allowed with credentials; set it to the frontend origin")
+	}
 	srv := &http.Server{
-		Addr:              ":" + cfg.Port,
+		Addr:              ":" + cfg.Port, // every interface (0.0.0.0 and ::), as Render requires
 		Handler:           api.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       5 * time.Minute, // large uploads

@@ -35,10 +35,37 @@ func (s *Server) sendCode(ctx context.Context, email string) (found bool, err er
 	return true, s.Mail.Send(mctx, mail.OTPMessage(email, code))
 }
 
+// Without SMTP (and without the dev logger) no email can be sent, so an
+// address cannot be verified and a password cannot be reset by email. The
+// routes say so plainly instead of failing after the fact.
+const (
+	msgSignupUnavailable = "Email verification isn't available yet, so new accounts can't be created right now. Please check back soon."
+	msgOTPUnavailable    = "Email verification isn't available yet, so a code can't be sent right now."
+	msgResetUnavailable  = "Password reset by email isn't available yet."
+)
+
+func (s *Server) emailAvailable() bool { return mail.Available(s.Mail) }
+
+// GET /auth/options: what the sign-up and reset forms can offer.
+func (s *Server) authOptions(w http.ResponseWriter, r *http.Request) {
+	ok := s.emailAvailable()
+	out := map[string]any{"success": true, "emailVerification": ok, "signup": ok, "passwordReset": ok}
+	if !ok {
+		out["message"] = msgSignupUnavailable
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // POST /auth/signup
 func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
 	b, ok := readJSON(w, r)
 	if !ok {
+		return
+	}
+	// Refuse before creating anything: an account nobody can verify would
+	// only block the address once email works.
+	if !s.emailAvailable() {
+		fail(w, http.StatusServiceUnavailable, msgSignupUnavailable)
 		return
 	}
 	in, valid := auth.ValidateSignup(b["name"], b["email"], b["password"])
@@ -140,6 +167,10 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 	email := str(b, "email")
 	if email == "" {
 		fail(w, http.StatusBadRequest, "Email is required")
+		return
+	}
+	if !s.emailAvailable() {
+		fail(w, http.StatusServiceUnavailable, msgOTPUnavailable)
 		return
 	}
 	found, err := s.sendCode(r.Context(), email)
@@ -258,6 +289,12 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) sendResetLink(w http.ResponseWriter, r *http.Request, email string) {
 	const msg = "If an account exists for that email, a password reset link has been sent."
+	// Checked before the lookup, so the answer never depends on whether the
+	// account exists.
+	if !s.emailAvailable() {
+		fail(w, http.StatusServiceUnavailable, msgResetUnavailable)
+		return
+	}
 	user, err := s.Store.UserByEmail(r.Context(), email)
 	if err != nil {
 		s.internal(w, r, err)

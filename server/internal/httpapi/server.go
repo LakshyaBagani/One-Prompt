@@ -51,6 +51,7 @@ func (s *Server) Handler() http.Handler {
 	limitedAuth := func(h http.HandlerFunc) http.Handler { return s.rateLimit(s.authLimiter, ipKey(s.Cfg.TrustProxy), h) }
 
 	// Auth (routes/authRoute.ts)
+	mux.HandleFunc("GET /auth/options", s.authOptions)
 	mux.Handle("POST /auth/signup", limitedAuth(s.signup))
 	mux.Handle("POST /auth/login", limitedAuth(s.login))
 	mux.HandleFunc("POST /auth/logout", s.logout)
@@ -72,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /access/general/updatePostCount", s.protect(s.updatePostCount))
 	mux.Handle("GET /access/general/connections", s.protect(s.connections))
 	mux.Handle("POST /access/general/schedule", s.protect(s.createScheduled))
+	mux.Handle("POST /access/general/drafts", s.protect(s.createDraft))
 	mux.Handle("GET /access/general/scheduled", s.protect(s.listScheduled))
 	mux.Handle("GET /access/general/scheduled/{id}", s.protect(s.getScheduled))
 	mux.Handle("PATCH /access/general/scheduled/{id}", s.protect(s.updateScheduled))

@@ -40,7 +40,7 @@ npm install
 npm run dev             # http://localhost:8080
 ```
 
-Without SMTP credentials you can still sign up locally: set `DEV_LOG_EMAIL_CODES=true` and the verification code and password-reset links are written to the server log instead of being emailed. The server refuses that flag when `NODE_ENV=production`.
+Without SMTP credentials you can still sign up locally: set `DEV_LOG_EMAIL_CODES=true` and the verification code and password-reset links are written to the server log instead of being emailed. The server refuses that flag when `NODE_ENV=production`. With neither, the server does not pretend: sign-up, `/auth/otp` and password reset by email answer 503 with a message saying email verification isn't available yet, no account is created, and `GET /auth/options` reports it so the sign-up page can say so before anyone fills it in. Existing accounts still sign in.
 
 ## Server configuration
 
@@ -68,7 +68,7 @@ All settings are environment variables (or `server/.env`); [`server/.env.example
 | `SCHEDULER_*`, `MAINTENANCE_INTERVAL` | Scheduler tick, batch size, retry attempts; token maintenance interval. |
 | `AUTH_RATE_LIMIT_PER_MINUTE`, `AI_RATE_LIMIT_PER_MINUTE` | In-memory rate limits per instance. The AI limit is per user and counts one unit per platform in a request. |
 
-Every OAuth redirect URI points at the frontend's `/dashboard`; the client sends the code and `state` back to `/access/<platform>/token`.
+Every OAuth redirect URI points at the frontend's `/dashboard`; the client sends the code and `state` back to `/access/<platform>/token`. A platform without a client ID is reported as `configured: false` by `GET /access/general/connections`, and the dashboard shows it as not available yet instead of sending the user to the provider.
 
 ## Database and migrations
 
@@ -158,10 +158,11 @@ The image is a static binary on distroless (about 13 MB), runs as a non-root use
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /auth/signup`, `/auth/login`, `/auth/logout`, `/auth/otp`, `/auth/verifyOTP`, `/auth/resetPassword`; `GET /auth/me` (profile and plan quota) |
+| Auth | `POST /auth/signup`, `/auth/login`, `/auth/logout`, `/auth/otp`, `/auth/verifyOTP`, `/auth/resetPassword`; `GET /auth/me` (profile and plan quota); `GET /auth/options` (whether sign-up and reset by email are available) |
 | Connections | `GET /access/<platform>/login` (redirect), `GET /access/<platform>/token`, `GET /access/<platform>/status`, `DELETE /access/<platform>/disconnect`, `GET /access/general/connections` |
 | Publish now | `POST /access/linkedin/textShare`, `/access/linkedin/imgVideoShare`, `/access/twitter/shareTweet`, `/access/twitter/shareImgWithTweet`, `/access/threads/share`, `/access/instagram/share`, `/access/reddit/share` |
 | Scheduling | `POST /access/general/schedule`; `GET /access/general/scheduled`; `GET`, `PATCH`, `DELETE /access/general/scheduled/{id}` |
+| Drafts | `POST /access/general/drafts` `{platform, text, title?, subreddit?}`: kept with the scheduled posts as status `draft` (listed by `/scheduled`, deleted with `DELETE /scheduled/{id}`), never published by the scheduler, no connected account needed, attachments not kept, up to 100 per user |
 | History and plan | `GET /access/general/allPosts`, `POST /access/general/updatePostCount` |
 | AI | `POST /ai/generate`, `/ai/regenerate`, `/ai/rewrite`; `POST /ai/draft` `{prompt, platform}` (the original single-draft contract) |
 | Ops | `GET /health` |

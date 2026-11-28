@@ -48,6 +48,7 @@ type NewScheduledPost struct {
 	Subreddit   *string
 	ScheduledAt time.Time
 	Media       []Media
+	Status      string // empty = StatusScheduled; StatusDraft keeps it out of the queue
 }
 
 // CreateScheduledPost stores the post and its media in one transaction.
@@ -56,11 +57,15 @@ func (s *Store) CreateScheduledPost(ctx context.Context, in NewScheduledPost) (*
 	err := s.InTx(ctx, func(tx *Store) error {
 		now := utc(time.Now())
 		at := utc(in.ScheduledAt)
+		status := in.Status
+		if status == "" {
+			status = StatusScheduled
+		}
 		var id int
 		if err := tx.q.QueryRow(ctx, `INSERT INTO "ScheduledPost"
-			("userId","platform","text","title","subreddit","scheduledAt","nextAttemptAt","createdAt","updatedAt")
-			VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$7) RETURNING "id"`,
-			in.UserID, in.Platform, in.Text, in.Title, in.Subreddit, at, now).Scan(&id); err != nil {
+			("userId","platform","text","title","subreddit","scheduledAt","nextAttemptAt","createdAt","updatedAt","status")
+			VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$7,$8) RETURNING "id"`,
+			in.UserID, in.Platform, in.Text, in.Title, in.Subreddit, at, now, status).Scan(&id); err != nil {
 			return err
 		}
 		for i, m := range in.Media {
@@ -126,11 +131,18 @@ func (s *Store) UpdateScheduledPost(ctx context.Context, userID, id int, e Sched
 	return s.ScheduledPost(ctx, userID, id)
 }
 
-// DeleteScheduledPost removes a post that is queued or failed. It returns
-// false when the row is missing or already publishing/published.
+// DeleteScheduledPost removes a post that is queued, failed or a draft. It
+// returns false when the row is missing or already publishing/published.
 func (s *Store) DeleteScheduledPost(ctx context.Context, userID, id int) (bool, error) {
-	tag, err := s.q.Exec(ctx, `DELETE FROM "ScheduledPost" WHERE "id" = $1 AND "userId" = $2 AND "status" IN ('scheduled','failed')`, id, userID)
+	tag, err := s.q.Exec(ctx, `DELETE FROM "ScheduledPost" WHERE "id" = $1 AND "userId" = $2 AND "status" IN ('scheduled','failed','draft')`, id, userID)
 	return tag.RowsAffected() > 0, err
+}
+
+// CountDrafts returns how many drafts the user has saved.
+func (s *Store) CountDrafts(ctx context.Context, userID int) (int, error) {
+	var n int
+	err := s.q.QueryRow(ctx, `SELECT count(*)::int FROM "ScheduledPost" WHERE "userId" = $1 AND "status" = 'draft'`, userID).Scan(&n)
+	return n, err
 }
 
 // ClaimDuePosts atomically moves up to `limit` due posts from scheduled to
