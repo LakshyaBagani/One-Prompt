@@ -13,8 +13,6 @@ export interface Platform {
   limit: number;
   /** Value the backend writes to UserShare.platform */
   historyLabel: string;
-  /** Tone hint passed to the AI generator */
-  style: string;
   /** Post cannot be published without at least one image */
   requiresMedia?: boolean;
   /** Accepts image attachments at all */
@@ -33,7 +31,6 @@ export const PLATFORMS: Platform[] = [
     textColor: "text-white",
     limit: 3000,
     historyLabel: "Linkedin",
-    style: "Professional, business-focused, industry insights, thought leadership",
     supportsMedia: true,
     supportsDocuments: true,
     maxMedia: 10,
@@ -46,7 +43,6 @@ export const PLATFORMS: Platform[] = [
     textColor: "text-white",
     limit: 280,
     historyLabel: "Twitter",
-    style: "Sharp, punchy, engaging, built for virality",
     supportsMedia: true,
     maxMedia: 4,
   },
@@ -58,7 +54,6 @@ export const PLATFORMS: Platform[] = [
     textColor: "text-white",
     limit: 500,
     historyLabel: "Threads",
-    style: "Casual, conversational, personable — like talking to friends",
     supportsMedia: true,
     maxMedia: 20,
   },
@@ -70,7 +65,6 @@ export const PLATFORMS: Platform[] = [
     textColor: "text-white",
     limit: 2200,
     historyLabel: "Instagram",
-    style: "Visual-first caption, emotive, emoji-friendly, hashtag block at the end",
     requiresMedia: true,
     supportsMedia: true,
     maxMedia: 10,
@@ -83,7 +77,6 @@ export const PLATFORMS: Platform[] = [
     textColor: "text-white",
     limit: 40000,
     historyLabel: "Reddit",
-    style: "Community-focused, conversational, authentic, no marketing speak",
     supportsMedia: false,
     maxMedia: 0,
   },

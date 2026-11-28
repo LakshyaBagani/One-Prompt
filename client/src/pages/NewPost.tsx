@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Card,
@@ -15,26 +15,55 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import {
-  Upload,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Calendar,
   Send,
   Image as ImageIcon,
-  Video,
   FileText,
   Target,
   Zap,
   Sparkles,
+  RefreshCw,
+  Copy,
+  SlidersHorizontal,
+  CheckCircle2,
+  AlertTriangle,
 } from "lucide-react";
 import Logo from "@/components/Logo";
 import api from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
-import { PLATFORMS } from "@/lib/platforms";
+import { PLATFORMS, type PlatformId } from "@/lib/platforms";
 import { getErrorMessage } from "@/lib/apiMessages";
+import {
+  rewrite,
+  streamGenerate,
+  AIRequestError,
+  GOALS,
+  LENGTHS,
+  REWRITES,
+  TONES,
+  type AIOptions,
+  type AIQuota,
+  type Goal,
+  type Length,
+  type PlatformResult,
+  type RewriteAction,
+  type Tone,
+  type Variant,
+} from "@/lib/ai";
 
 const platforms = PLATFORMS;
 
-// Drafts come from the backend (POST /ai/draft), which holds the AI key and
-// the system prompt and enforces each platform's character limit.
+// Every draft comes from the server (POST /ai/generate, /ai/regenerate,
+// /ai/rewrite). It holds the prompts and the AI key, checks each variant
+// against the platform's rules and never returns one over the limit; this
+// page only sends the idea and options and shows what comes back.
 
 export default function NewPost() {
   const navigate = useNavigate();
@@ -59,6 +88,23 @@ export default function NewPost() {
     [key: string]: boolean;
   }>({});
   const [redditMeta, setRedditMeta] = useState({ subreddit: "", title: "" });
+  const [tone, setTone] = useState<Tone | "">("");
+  const [goal, setGoal] = useState<Goal | "">("");
+  const [length, setLength] = useState<Length>("standard");
+  const [audience, setAudience] = useState("");
+  const [useEmoji, setUseEmoji] = useState(false);
+  const [linksText, setLinksText] = useState("");
+  const [results, setResults] = useState<Partial<Record<PlatformId, PlatformResult>>>({});
+  const [selectedVariant, setSelectedVariant] = useState<Partial<Record<PlatformId, number>>>({});
+  const [platformErrors, setPlatformErrors] = useState<Partial<Record<PlatformId, string>>>({});
+  const [busy, setBusy] = useState<Partial<Record<PlatformId, string>>>({});
+  const [aiQuota, setAiQuota] = useState<AIQuota | null>(null);
+  // While a generation streams: the text of each variant slot as it is
+  // written, and the slots whose variant has already passed the gate.
+  const [live, setLive] = useState<Partial<Record<PlatformId, Record<number, string>>>>({});
+  const [slots, setSlots] = useState<Partial<Record<PlatformId, (Variant | undefined)[]>>>({});
+  const slotsRef = useRef<Partial<Record<PlatformId, (Variant | undefined)[]>>>({});
+  const selectedRef = useRef<Partial<Record<PlatformId, number>>>({});
   const [platformFiles, setPlatformFiles] = useState<{
     [platformId: string]: {
     images: File[];
@@ -143,6 +189,117 @@ export default function NewPost() {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
   };
 
+  const aiOptions = (): AIOptions => {
+    const imageCounts: Partial<Record<PlatformId, number>> = {};
+    selectedPlatforms.forEach((id) => {
+      imageCounts[id as PlatformId] = platformFiles[id]?.images?.length || 0;
+    });
+    return {
+      idea: prompt,
+      tone,
+      goal,
+      length,
+      audience: audience.trim(),
+      emoji: useEmoji,
+      links: linksText
+        .split(/[\s,]+/)
+        .map((l) => l.trim())
+        .filter(Boolean),
+      imageCounts,
+      documentCount: platformFiles.linkedin?.documents?.length || 0,
+      subreddits: redditMeta.subreddit.trim() ? [redditMeta.subreddit.trim()] : [],
+    };
+  };
+
+  // Show a variant in the editor; `index` is its position in the list shown.
+  const pickVariant = (platformId: PlatformId, variant: Variant | undefined, index: number) => {
+    if (!variant) return;
+    selectedRef.current[platformId] = index;
+    setSelectedVariant((prev) => ({ ...prev, [platformId]: index }));
+    setGeneratedContent((prev) => ({ ...prev, [platformId]: variant.text }));
+    if (platformId === "reddit" && variant.title) {
+      setRedditMeta((m) => ({ ...m, title: variant.title || m.title }));
+    }
+  };
+
+  const applyVariant = (platformId: PlatformId, result: PlatformResult, index: number) =>
+    pickVariant(platformId, result.variants[index], index);
+
+  // Stream drafts for these platforms. Each variant appears as it is
+  // written; the first one that passes the server's checks goes straight
+  // into the editor, and the rest follow without blocking it.
+  const runStream = async (ids: PlatformId[], extra: { kind?: "regenerate"; avoidHooks?: string[] } = {}) => {
+    const clear = <T,>(m: Partial<Record<PlatformId, T>>) => {
+      const n = { ...m };
+      ids.forEach((id) => delete n[id]);
+      return n;
+    };
+    ids.forEach((id) => {
+      slotsRef.current[id] = [undefined, undefined, undefined];
+      delete selectedRef.current[id];
+    });
+    setSlots((s) => ({ ...s, ...Object.fromEntries(ids.map((id) => [id, [undefined, undefined, undefined]])) }));
+    setLive((l) => ({ ...clear(l), ...Object.fromEntries(ids.map((id) => [id, {}])) }));
+    setResults((r) => clear(r));
+    setGeneratedContent((g) => {
+      const n = { ...g };
+      ids.forEach((id) => delete n[id]);
+      return n;
+    });
+    setSelectedVariant((s) => clear(s));
+    setPlatformErrors((e) => clear(e));
+    const failed: PlatformId[] = [];
+    const dropStream = (p: PlatformId) => {
+      delete slotsRef.current[p];
+      setSlots((s) => clear({ ...s, [p]: undefined }));
+      setLive((l) => ({ ...l, [p]: {} }));
+    };
+    await streamGenerate(
+      aiOptions(),
+      ids,
+      {
+        delta: (p, i, text) => setLive((l) => ({ ...l, [p]: { ...(l[p] || {}), [i]: text } })),
+        variant: (p, i, v) => {
+          const arr = [...(slotsRef.current[p] || [])];
+          arr[i] = v;
+          slotsRef.current[p] = arr;
+          setSlots((s) => ({ ...s, [p]: arr }));
+          setLive((l) => {
+            const m = { ...(l[p] || {}) };
+            delete m[i];
+            return { ...l, [p]: m };
+          });
+          if (selectedRef.current[p] === undefined) pickVariant(p, v, i);
+        },
+        result: (p, r) => {
+          // Keep the variant the user is looking at selected in the final,
+          // sorted list; fall back to the best one if it was dropped.
+          const sel = selectedRef.current[p];
+          const chosen = sel !== undefined ? slotsRef.current[p]?.[sel] : undefined;
+          const idx = chosen ? r.variants.findIndex((x) => x.text === chosen.text) : -1;
+          setResults((rs) => ({ ...rs, [p]: r }));
+          dropStream(p);
+          if (idx >= 0) {
+            selectedRef.current[p] = idx;
+            setSelectedVariant((s) => ({ ...s, [p]: idx }));
+          } else {
+            pickVariant(p, r.variants[0], 0);
+          }
+        },
+        error: (p, message) => {
+          failed.push(p);
+          setPlatformErrors((e) => ({ ...e, [p]: message }));
+          dropStream(p);
+        },
+        done: (quota) => {
+          if (quota) setAiQuota(quota);
+        },
+      },
+      extra
+    );
+    return failed;
+  };
+
   const generateContent = async () => {
     if (!prompt.trim() || selectedPlatforms.length === 0) return;
 
@@ -150,91 +307,71 @@ export default function NewPost() {
     setError("");
     setSuccess("");
     setExpandedContent({});
+    setResults({});
 
     try {
-      const contentMap: { [key: string]: string } = {};
-
-      // Generate content for each platform separately
-      for (const platformId of selectedPlatforms) {
-        const platform = platforms.find((p) => p.id === platformId);
-        if (!platform) continue;
-
-        const platformFilesData = platformFiles[platformId];
-        const platformImages = platformFilesData?.images || [];
-        const platformDocuments = platformFilesData?.documents || [];
-
-        let generatedText = "";
-        try {
-          const response = await api.post(
-            "/ai/draft",
-            {
-              prompt,
-              platform: platform.id,
-              imageCount: platformImages.length,
-              documentCount: platformDocuments.length,
-            },
-            { timeout: 120000 }
-          );
-          generatedText = response.data?.content || "";
-        } catch (err: any) {
-          const status = err?.response?.status;
-          const detail = getErrorMessage(err, "AI request failed");
-          throw new Error(
-            status ? `AI draft for ${platform.name} failed (${status}): ${detail}` : detail
-          );
-        }
-
-        // Clean the generated text (remove any platform markers if they exist)
-        const cleanContent = generatedText.trim();
-
-        contentMap[platformId] = cleanContent;
-
-        // Add a small delay between API calls to avoid rate limiting
-        if (
-          selectedPlatforms.indexOf(platformId) <
-          selectedPlatforms.length - 1
-        ) {
-          await new Promise((resolve) => setTimeout(resolve, 500));
-        }
+      const failed = await runStream(selectedPlatforms as PlatformId[]);
+      if (failed.length > 0) {
+        setError(`Could not draft ${failed.map((id) => platforms.find((p) => p.id === id)?.name || id).join(", ")}. Try regenerating it.`);
       }
-
-      if (contentMap.reddit) {
-        const [firstLine, ...rest] = contentMap.reddit.split("\n");
-        const title = firstLine.replace(/^#+\s*/, "").trim().slice(0, 300);
-        if (title && rest.length) {
-          contentMap.reddit = rest.join("\n").trim();
-          setRedditMeta((m) => ({ ...m, title: m.title || title }));
-        }
+      const ok = selectedPlatforms.length - failed.length;
+      if (ok > 0) setSuccess(`Drafted ${ok} platform${ok === 1 ? "" : "s"}. Pick a variant, regenerate or rewrite it, then publish.`);
+    } catch (err: unknown) {
+      const detail = getErrorMessage(err, "AI request failed");
+      if (err instanceof AIRequestError) {
+        if (err.data?.aiQuota) setAiQuota(err.data.aiQuota as AIQuota);
+        setError(`Drafting failed (${err.status}): ${detail}`);
+      } else {
+        setError(detail);
       }
-      setGeneratedContent(contentMap);
-      setSuccess(
-        `Successfully generated content for ${
-          selectedPlatforms.length
-        } platform${selectedPlatforms.length > 1 ? "s" : ""}!`
-      );
-    } catch (err) {
-      console.error("Error generating content:", err);
-      setError(
-        err instanceof Error ? err.message : "Failed to generate content"
-      );
-
-      // Fallback to mock content if API fails
-      const mockContent: { [key: string]: string } = {};
-      selectedPlatforms.forEach((platformId) => {
-        const platform = platforms.find((p) => p.id === platformId);
-        if (!platform) return;
-        const body = `🚀 ${prompt}\n\nThis is how we're rethinking content creation with AI. What do you think?`;
-        const tagged = `${body}\n\n#AI #SocialMedia #Tech`;
-        mockContent[platformId] =
-          platformId === "reddit"
-            ? `${prompt}\n\n${body}\n\nI'd love to hear your experiences in the comments!`
-            : tagged.slice(0, platform.limit);
-      });
-
-      setGeneratedContent(mockContent);
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const regeneratePlatform = async (platformId: PlatformId) => {
+    const shown = slots[platformId] ?? results[platformId]?.variants ?? [];
+    const hooks = shown.map((v) => v?.hook).filter((h): h is string => !!h);
+    setBusy((b) => ({ ...b, [platformId]: "regenerate" }));
+    setError("");
+    try {
+      await runStream([platformId], { kind: "regenerate", avoidHooks: hooks });
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Regenerating failed"));
+    } finally {
+      setBusy((b) => ({ ...b, [platformId]: undefined }));
+    }
+  };
+
+  const rewritePlatform = async (platformId: PlatformId, action: RewriteAction) => {
+    const text = generatedContent[platformId]?.trim();
+    if (!text) return;
+    setBusy((b) => ({ ...b, [platformId]: action }));
+    setError("");
+    try {
+      const data = await rewrite(aiOptions(), platformId, action, {
+        text,
+        title: platformId === "reddit" ? redditMeta.title : undefined,
+      });
+      const label = REWRITES.find((r) => r.value === action)?.label || action;
+      const added = data.result.variants.map((v) => ({ ...v, angle: `${label}: ${v.angle}` }));
+      const base = results[platformId];
+      const merged: PlatformResult = base
+        ? { ...base, variants: [...base.variants, ...added] }
+        : { ...data.result, variants: added };
+      setResults((r) => ({ ...r, [platformId]: merged }));
+      applyVariant(platformId, merged, merged.variants.length - added.length);
+      if (data.aiQuota) setAiQuota(data.aiQuota);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Rewriting failed"));
+    } finally {
+      setBusy((b) => ({ ...b, [platformId]: undefined }));
+    }
+  };
+
+  const copyText = (text: string, what: string) => {
+    navigator.clipboard?.writeText(text);
+    toast({ title: "Copied", description: `${what} copied to the clipboard.` });
   };
 
   // Get minimum date (today)
@@ -719,6 +856,86 @@ export default function NewPost() {
           <Card className="bg-gradient-card backdrop-blur-glass border-border/50">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
+                <SlidersHorizontal className="w-5 h-5 text-primary" />
+                Tone & Goal
+              </CardTitle>
+              <CardDescription>
+                Optional. The AI writes from your idea only and never adds facts you did not give.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid grid-cols-2 gap-4">
+              <div>
+                <Label>Tone</Label>
+                <Select value={tone || "auto"} onValueChange={(v) => setTone(v === "auto" ? "" : (v as Tone))}>
+                  <SelectTrigger className="mt-1 bg-background/50" data-testid="tone-select">
+                    <SelectValue placeholder="Match my notes" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Match my notes</SelectItem>
+                    {TONES.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Goal</Label>
+                <Select value={goal || "none"} onValueChange={(v) => setGoal(v === "none" ? "" : (v as Goal))}>
+                  <SelectTrigger className="mt-1 bg-background/50" data-testid="goal-select">
+                    <SelectValue placeholder="Any" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Any</SelectItem>
+                    {GOALS.map((g) => (
+                      <SelectItem key={g.value} value={g.value}>{g.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>Length</Label>
+                <Select value={length} onValueChange={(v) => setLength(v as Length)}>
+                  <SelectTrigger className="mt-1 bg-background/50" data-testid="length-select">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {LENGTHS.map((l) => (
+                      <SelectItem key={l.value} value={l.value}>{l.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="audience">Audience</Label>
+                <Input
+                  id="audience"
+                  placeholder="e.g. backend engineers"
+                  value={audience}
+                  maxLength={200}
+                  onChange={(e) => setAudience(e.target.value)}
+                  className="mt-1 bg-background/50"
+                />
+              </div>
+              <div className="col-span-2">
+                <Label htmlFor="links">Links to share</Label>
+                <Input
+                  id="links"
+                  placeholder="https://… (LinkedIn puts links in the first comment)"
+                  value={linksText}
+                  onChange={(e) => setLinksText(e.target.value)}
+                  className="mt-1 bg-background/50"
+                />
+              </div>
+              <div className="col-span-2 flex items-center justify-between">
+                <Label htmlFor="emoji">Allow a few emoji</Label>
+                <Switch id="emoji" checked={useEmoji} onCheckedChange={setUseEmoji} />
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="bg-gradient-card backdrop-blur-glass border-border/50">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
                 <Target className="w-5 h-5 text-primary" />
                 Select Platforms
               </CardTitle>
@@ -763,30 +980,6 @@ export default function NewPost() {
           {error && (
             <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-lg">
               <p className="text-sm text-destructive">{error}</p>
-              {error.includes("402") && (
-                <div className="mt-2 p-2 bg-amber-500/10 border border-amber-500/20 rounded text-xs text-amber-600">
-                  <p>
-                    <strong>Troubleshooting:</strong>
-                  </p>
-                  <ul className="list-disc list-inside mt-1 space-y-1">
-                    <li>
-                      Check your OpenRouter account at{" "}
-                      <a
-                        href="https://openrouter.ai/account"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline"
-                      >
-                        openrouter.ai/account
-                      </a>
-                    </li>
-                    <li>Verify you have sufficient credits</li>
-                    <li>Check if your account needs verification</li>
-                    <li>Ensure the API key is active and not expired</li>
-                  </ul>
-                </div>
-              )}
-
               <div className="mt-3 flex gap-2">
                 <Button
                   variant="outline"
@@ -813,6 +1006,12 @@ export default function NewPost() {
             <div className="p-3 bg-green-500/10 border border-green-500/20 rounded-lg">
               <p className="text-sm text-green-600">{success}</p>
             </div>
+          )}
+
+          {aiQuota && aiQuota.limit !== null && (
+            <p className="text-xs text-muted-foreground" data-testid="ai-quota">
+              AI drafts today: {aiQuota.used} of {aiQuota.limit} ({aiQuota.plan} plan)
+            </p>
           )}
 
           {isGenerating && (
@@ -849,6 +1048,7 @@ export default function NewPost() {
           
 
           <Button
+            data-testid="generate-button"
             onClick={generateContent}
             disabled={
               !prompt.trim() || selectedPlatforms.length === 0 || isGenerating
@@ -880,7 +1080,7 @@ export default function NewPost() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {Object.keys(generatedContent).length > 0 ? (
+              {Object.keys(generatedContent).length > 0 || Object.keys(slots).length > 0 || Object.keys(results).length > 0 ? (
                 <Tabs defaultValue={selectedPlatforms[0]} className="w-full">
                   <TabsList className="grid w-full" style={{ gridTemplateColumns: `repeat(${selectedPlatforms.length}, minmax(0, 1fr))` }}>
                     {selectedPlatforms.map((platformId) => {
@@ -948,6 +1148,124 @@ export default function NewPost() {
                             </div>
                           )}
 
+                          {(() => {
+                            const result = results[platformId as PlatformId];
+                            const sel = selectedVariant[platformId as PlatformId] ?? 0;
+                            const working = busy[platformId as PlatformId];
+                            const streaming = slots[platformId as PlatformId];
+                            const shown: (Variant | undefined)[] = streaming ?? result?.variants ?? [];
+                            const liveText = live[platformId as PlatformId] || {};
+                            const variant: Variant | undefined = shown[sel];
+                            return (
+                              <div className="space-y-3">
+                                {platformErrors[platformId as PlatformId] && (
+                                  <p className="text-xs text-destructive">{platformErrors[platformId as PlatformId]}</p>
+                                )}
+                                {shown.length > 0 && (
+                                  <div className="grid gap-2 sm:grid-cols-3" data-testid={`variants-${platformId}`}>
+                                    {shown.map((v, i) =>
+                                      v ? (
+                                        <button
+                                          key={`${platformId}-variant-${i}`}
+                                          type="button"
+                                          data-testid={`variant-${platformId}-${i}`}
+                                          onClick={() => pickVariant(platformId as PlatformId, v, i)}
+                                          className={`text-left p-2 rounded-lg border transition-colors ${
+                                            i === sel && selectedVariant[platformId as PlatformId] !== undefined ? "border-primary bg-primary/10" : "border-border/50 hover:bg-muted/30"
+                                          }`}
+                                          title={v.why}
+                                        >
+                                          <p className="text-xs font-medium line-clamp-1">
+                                            {i + 1}. {v.angle || "Variant"}
+                                          </p>
+                                          <p className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5">{v.why}</p>
+                                          <div className="flex items-center gap-1 mt-1 text-[11px]">
+                                            {v.checks.passed ? (
+                                              <span className="flex items-center gap-1 text-green-600">
+                                                <CheckCircle2 className="w-3 h-3" /> Checks passed
+                                              </span>
+                                            ) : (
+                                              <span className="flex items-center gap-1 text-amber-600">
+                                                <AlertTriangle className="w-3 h-3" /> Review
+                                              </span>
+                                            )}
+                                            <span className="ml-auto font-mono text-muted-foreground">{v.charCount}</span>
+                                          </div>
+                                        </button>
+                                      ) : (
+                                        <div
+                                          key={`${platformId}-writing-${i}`}
+                                          data-testid={`writing-${platformId}-${i}`}
+                                          className="p-2 rounded-lg border border-dashed border-border/50"
+                                        >
+                                          <p className="text-xs font-medium flex items-center gap-1 text-blue-600">
+                                            <Zap className="w-3 h-3 animate-pulse" />
+                                            {liveText[i] ? `Writing variant ${i + 1}...` : `Starting variant ${i + 1}...`}
+                                          </p>
+                                          <p className="text-[11px] text-muted-foreground line-clamp-3 mt-0.5 whitespace-pre-wrap">
+                                            {liveText[i] || ""}
+                                          </p>
+                                        </div>
+                                      )
+                                    )}
+                                  </div>
+                                )}
+                                {!generatedContent[platformId] && Object.values(liveText).some(Boolean) && (
+                                  <div
+                                    data-testid={`live-${platformId}`}
+                                    className="p-3 rounded-md border border-border/50 bg-background/50 text-sm whitespace-pre-wrap min-h-[120px]"
+                                  >
+                                    {liveText[Math.min(...Object.keys(liveText).filter((k) => liveText[Number(k)]).map(Number))]}
+                                    <span className="inline-block w-1.5 h-4 ml-0.5 align-middle bg-primary animate-pulse" />
+                                  </div>
+                                )}
+                                {(result || streaming) && (
+                                  <div className="flex flex-wrap gap-2">
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      data-testid={`regenerate-${platformId}`}
+                                      disabled={!!working || isGenerating || !!streaming}
+                                      onClick={() => regeneratePlatform(platformId as PlatformId)}
+                                    >
+                                      <RefreshCw className={`w-3 h-3 mr-1 ${working === "regenerate" ? "animate-spin" : ""}`} />
+                                      {working === "regenerate" ? "Regenerating..." : "Regenerate"}
+                                    </Button>
+                                    {REWRITES.map((r) => (
+                                      <Button
+                                        key={r.value}
+                                        variant="outline"
+                                        size="sm"
+                                        data-testid={`rewrite-${platformId}-${r.value}`}
+                                        disabled={!!working || isGenerating || !!streaming || !generatedContent[platformId]?.trim()}
+                                        onClick={() => rewritePlatform(platformId as PlatformId, r.value)}
+                                      >
+                                        {working === r.value ? "Rewriting..." : r.label}
+                                      </Button>
+                                    ))}
+                                  </div>
+                                )}
+                                {result && result.warnings.length > 0 && (
+                                  <div className="p-2 bg-amber-500/10 border border-amber-500/20 rounded text-xs text-amber-600 space-y-1">
+                                    {result.warnings.map((w) => (
+                                      <p key={w}>{w}</p>
+                                    ))}
+                                  </div>
+                                )}
+                                {variant && !variant.checks.passed && (
+                                  <ul className="text-xs text-amber-600 list-disc list-inside space-y-0.5">
+                                    {variant.checks.problems
+                                      .filter((p) => p.severity === "error")
+                                      .slice(0, 3)
+                                      .map((p) => (
+                                        <li key={p.code + p.message}>{p.message}</li>
+                                      ))}
+                                  </ul>
+                                )}
+                              </div>
+                            );
+                          })()}
+
                           {platformId === "reddit" && (
                             <div className="grid grid-cols-2 gap-3">
                               <div>
@@ -983,7 +1301,7 @@ export default function NewPost() {
                           )}
                           {platformId === "instagram" && (
                             <p className="text-xs text-muted-foreground">
-                              Instagram requires at least one JPEG image — the text below is the caption.
+                              Instagram requires at least one JPEG image. The text below is the caption.
                             </p>
                           )}
 
@@ -1022,25 +1340,11 @@ export default function NewPost() {
                                 <Button
                                   variant="outline"
                                   size="sm"
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(content);
-                                    // Show a brief success message
-                                    const originalText = content;
-                                    setGeneratedContent((prev) => ({
-                                      ...prev,
-                                      [platformId]: "✓ Copied to clipboard!",
-                                    }));
-                                    setTimeout(() => {
-                                      setGeneratedContent((prev) => ({
-                                        ...prev,
-                                        [platformId]: originalText,
-                                      }));
-                                    }, 1000);
-                                  }}
+                                  onClick={() => copyText(content, "Post")}
                                   className="h-6 w-6 p-0 bg-background/80 hover:bg-background text-xs"
                                   title="Copy to clipboard"
                                 >
-                                  📋
+                                  <Copy className="w-3 h-3" />
                                 </Button>
                                 <Button
                                   variant="outline"
@@ -1073,6 +1377,70 @@ export default function NewPost() {
                                 </span>
                               </div>
                             )}
+
+                          {(() => {
+                            const shown = slots[platformId as PlatformId] ?? results[platformId as PlatformId]?.variants ?? [];
+                            const variant = shown[selectedVariant[platformId as PlatformId] ?? 0];
+                            if (!variant || selectedVariant[platformId as PlatformId] === undefined) return null;
+                            return (
+                              <div className="space-y-3">
+                                {variant.firstComment && (
+                                  <div className="p-2 rounded border border-border/50 bg-muted/20" data-testid={`first-comment-${platformId}`}>
+                                    <div className="flex items-center justify-between">
+                                      <Label className="text-xs">
+                                        First comment {platformId === "linkedin" ? "(links go here so LinkedIn shows the post to more people)" : "(hashtags)"}
+                                      </Label>
+                                      <Button variant="ghost" size="sm" className="h-6 px-2" onClick={() => copyText(variant.firstComment, "First comment")}>
+                                        <Copy className="w-3 h-3" />
+                                      </Button>
+                                    </div>
+                                    <p className="text-xs whitespace-pre-wrap mt-1">{variant.firstComment}</p>
+                                  </div>
+                                )}
+                                {variant.thread && variant.thread.length > 0 && (
+                                  <div className="p-2 rounded border border-border/50 bg-muted/20">
+                                    <div className="flex items-center justify-between">
+                                      <Label className="text-xs">
+                                        {platformId === "twitter" ? "Thread option" : "Follow-up posts"} ({variant.thread.length})
+                                      </Label>
+                                      <Button variant="ghost" size="sm" className="h-6 px-2" onClick={() => copyText(variant.thread!.join("\n\n"), "Thread")}>
+                                        <Copy className="w-3 h-3" />
+                                      </Button>
+                                    </div>
+                                    <div className="space-y-1 mt-1">
+                                      {variant.thread.map((t, i) => (
+                                        <p key={i} className="text-xs whitespace-pre-wrap border-l-2 border-border pl-2">{t}</p>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                {variant.altText && (
+                                  <div className="p-2 rounded border border-border/50 bg-muted/20">
+                                    <Label className="text-xs">Suggested alt text (check it matches your image)</Label>
+                                    <p className="text-xs mt-1">{variant.altText}</p>
+                                  </div>
+                                )}
+                                {variant.subreddits && variant.subreddits.length > 0 && (
+                                  <div className="space-y-1">
+                                    <Label className="text-xs">Subreddits (suggestions: check each community's rules)</Label>
+                                    <div className="flex flex-wrap gap-2">
+                                      {variant.subreddits.map((s) => (
+                                        <button
+                                          key={s.name}
+                                          type="button"
+                                          title={s.reason}
+                                          onClick={() => setRedditMeta((m) => ({ ...m, subreddit: s.name }))}
+                                          className="text-xs px-2 py-1 rounded-full border border-border/50 hover:bg-muted/30"
+                                        >
+                                          r/{s.name} {s.fromNotes ? "· yours" : "· suggested"}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {/* Platform-Specific File Upload */}
                           {platform?.supportsMedia && (
@@ -1367,6 +1735,7 @@ export default function NewPost() {
                     )}
                   </Button>
                   <Button
+                    data-testid="schedule-button"
                     onClick={handleSchedulePost}
                     variant="outline"
                     className="flex-1"
