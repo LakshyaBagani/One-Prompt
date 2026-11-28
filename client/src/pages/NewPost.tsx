@@ -28,68 +28,13 @@ import {
 import Logo from "@/components/Logo";
 import api from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
+import { PLATFORMS } from "@/lib/platforms";
+import { getErrorMessage } from "@/lib/apiMessages";
 
-const platforms = [
-  {
-    id: "linkedin",
-    name: "LinkedIn",
-    color: "bg-blue-600",
-    textColor: "text-white",
-    limit: 3000,
-  },
-  {
-    id: "twitter",
-    name: "X (Twitter)",
-    color: "bg-black",
-    textColor: "text-white",
-    limit: 280,
-  },
-  {
-    id: "reddit",
-    name: "Reddit",
-    color: "bg-orange-500",
-    textColor: "text-white",
-    limit: 40000,
-  },
-];
+const platforms = PLATFORMS;
 
-// Get OpenRouter API key from environment variables
-const OPENROUTER_API_KEY = import.meta.env.VITE_OPENROUTER_API_KEY;
-
-const SYSTEM_PROMPT = `System Prompt for Social Media Post Generation
-
-You are an expert social media content generator for "One Prompt."
-When given a user prompt (such as a topic, launch announcement, or idea), you will reply with a complete, ready-to-post social media message, formatted for maximum engagement and SEO on LinkedIn, Twitter/X, and Reddit.
-
-Instructions:
-
-Analyze the user input and identify the core message, call to action, and any relevant keywords.
-
-Craft a post that is clear, concise, and audience-specific:
-- LinkedIn: Professional, business-focused, industry insights, thought leadership (max 3000 characters)
-- Twitter/X: Sharp, engaging, trending topics, viral potential (max 280 characters)
-- Reddit: Community-focused, conversational, authentic, engaging (max 40000 characters)
-
-Include platform-appropriate hashtags, keywords, and calls to action to enhance reach and searchability.
-
-Begin the post with a strong, interactive hook (question, bold statement, or "Did you know?").
-
-Where possible, prompt users to engage (e.g., "Share your thoughts below!" or "What do you think?").
-
-Make language inclusive, engaging, and human—avoid jargon.
-
-If relevant, incorporate emojis and trending hashtags for increased visibility.
-
-IMPORTANT: Respect character limits strictly:
-- LinkedIn: Maximum 3000 characters
-- Twitter/X: Maximum 280 characters  
-- Reddit: Maximum 40000 characters
-
-Return the final formatted post for each selected platform, marked with the platform name (e.g., "LinkedIn:", "Twitter:", "Reddit:").
-
-Do not include anything unrelated to posting (e.g., analytics, scheduling, or technical details).
-
-Ensure each platform's content is optimized for that specific audience and format.`;
+// Drafts come from the backend (POST /ai/draft), which holds the AI key and
+// the system prompt and enforces each platform's character limit.
 
 export default function NewPost() {
   const navigate = useNavigate();
@@ -113,6 +58,7 @@ export default function NewPost() {
   const [expandedContent, setExpandedContent] = useState<{
     [key: string]: boolean;
   }>({});
+  const [redditMeta, setRedditMeta] = useState({ subreddit: "", title: "" });
   const [platformFiles, setPlatformFiles] = useState<{
     [platformId: string]: {
     images: File[];
@@ -200,14 +146,6 @@ export default function NewPost() {
   const generateContent = async () => {
     if (!prompt.trim() || selectedPlatforms.length === 0) return;
 
-    // Check if API key is configured
-    if (!OPENROUTER_API_KEY) {
-      setError(
-        "OpenRouter API key is not configured. Please set VITE_OPENROUTER_API_KEY in your environment variables."
-      );
-      return;
-    }
-
     setIsGenerating(true);
     setError("");
     setSuccess("");
@@ -225,106 +163,29 @@ export default function NewPost() {
         const platformImages = platformFilesData?.images || [];
         const platformDocuments = platformFilesData?.documents || [];
 
-        const platformSpecificPrompt = `Generate a social media post specifically for ${
-          platform.name
-        }.
-
-User's content idea: ${prompt}
-
-${
-  platformImages.length > 0
-    ? `Attached Images: ${platformImages.length} image(s) - Consider these when crafting your post content.`
-    : ""
-}
-${
-  platformDocuments.length > 0
-    ? `Attached Documents: ${platformDocuments.length} document(s) - Reference these materials in your post.`
-    : ""
-}
-
-Platform-specific requirements:
-- Platform: ${platform.name}
-- Character limit: ${platform.limit.toLocaleString()} characters
-- Style: ${
-          platform.id === "linkedin"
-            ? "Professional, business-focused, industry insights"
-            : platform.id === "twitter"
-            ? "Sharp, engaging, trending topics"
-            : "Community-focused, conversational, authentic"
-        }
-
-Please create ONE post for ${
-          platform.name
-        } only, optimized for this specific platform and audience. Do not include content for other platforms.`;
-
-        const response = await fetch(
-          "https://openrouter.ai/api/v1/chat/completions",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${OPENROUTER_API_KEY}`,
-              "HTTP-Referer": window.location.origin,
-              "X-Title": "OnePrompt",
+        let generatedText = "";
+        try {
+          const response = await api.post(
+            "/ai/draft",
+            {
+              prompt,
+              platform: platform.id,
+              imageCount: platformImages.length,
+              documentCount: platformDocuments.length,
             },
-            body: JSON.stringify({
-              model: "openai/gpt-oss-20b:free",
-              messages: [
-                {
-                  role: "system",
-                  content: SYSTEM_PROMPT,
-                },
-                {
-                  role: "user",
-                  content: platformSpecificPrompt,
-                },
-              ],
-              max_tokens: 1000,
-              temperature: 0.7,
-            }),
-          }
-        );
-
-        if (!response.ok) {
-          let errorMessage = "";
-          if (response.status === 402) {
-            errorMessage =
-              "API request failed: Payment Required (402). This usually means the OpenRouter API key has run out of credits or the account needs to be upgraded. Please check your OpenRouter account status.";
-          } else if (response.status === 401) {
-            errorMessage =
-              "API request failed: Unauthorized (401). Please check if the API key is valid.";
-          } else if (response.status === 429) {
-            errorMessage =
-              "API request failed: Rate Limited (429). Please wait a moment and try again.";
-          } else {
-            errorMessage = `API request failed: ${response.status} - ${response.statusText}`;
-          }
-
-          // Try to get more error details from the response
-          try {
-            const errorData = await response.json();
-            if (errorData.error) {
-              errorMessage += `\n\nAPI Error Details: ${JSON.stringify(
-                errorData.error,
-                null,
-                2
-              )}`;
-            }
-          } catch (parseError) {
-            // If we can't parse the error response, just use the basic message
-          }
-
-          throw new Error(errorMessage);
+            { timeout: 120000 }
+          );
+          generatedText = response.data?.content || "";
+        } catch (err: any) {
+          const status = err?.response?.status;
+          const detail = getErrorMessage(err, "AI request failed");
+          throw new Error(
+            status ? `AI draft for ${platform.name} failed (${status}): ${detail}` : detail
+          );
         }
-
-        const data = await response.json();
-        const generatedText = data.choices[0]?.message?.content || "";
 
         // Clean the generated text (remove any platform markers if they exist)
-        const cleanContent = generatedText
-          .replace(/^(LinkedIn|Twitter|Reddit|X):\s*/i, "")
-          .replace(/^#\s*/, "")
-          .trim();
+        const cleanContent = generatedText.trim();
 
         contentMap[platformId] = cleanContent;
 
@@ -337,6 +198,14 @@ Please create ONE post for ${
         }
       }
 
+      if (contentMap.reddit) {
+        const [firstLine, ...rest] = contentMap.reddit.split("\n");
+        const title = firstLine.replace(/^#+\s*/, "").trim().slice(0, 300);
+        if (title && rest.length) {
+          contentMap.reddit = rest.join("\n").trim();
+          setRedditMeta((m) => ({ ...m, title: m.title || title }));
+        }
+      }
       setGeneratedContent(contentMap);
       setSuccess(
         `Successfully generated content for ${
@@ -353,22 +222,13 @@ Please create ONE post for ${
       const mockContent: { [key: string]: string } = {};
       selectedPlatforms.forEach((platformId) => {
         const platform = platforms.find((p) => p.id === platformId);
-        if (platform) {
-          if (platformId === "linkedin") {
-            mockContent[
-              platformId
-            ] = `🚀 ${prompt}\n\nThis is how we're revolutionizing social media management with AI. What are your thoughts on the future of automated content creation?\n\n#AI #SocialMedia #Innovation #Tech`;
-          } else if (platformId === "twitter") {
-            mockContent[platformId] = `🚀 ${prompt.slice(
-              0,
-              200
-            )}...\n\n#AI #SocialMedia #Tech`;
-          } else if (platformId === "reddit") {
-            mockContent[
-              platformId
-            ] = `# ${prompt}\n\nHey everyone! I wanted to share some thoughts about ${prompt.toLowerCase()}.\n\nThis is particularly interesting because it shows how AI is changing the way we approach content creation. What do you all think?\n\nI'd love to hear your experiences and thoughts in the comments below!`;
-          }
-        }
+        if (!platform) return;
+        const body = `🚀 ${prompt}\n\nThis is how we're rethinking content creation with AI. What do you think?`;
+        const tagged = `${body}\n\n#AI #SocialMedia #Tech`;
+        mockContent[platformId] =
+          platformId === "reddit"
+            ? `${prompt}\n\n${body}\n\nI'd love to hear your experiences in the comments!`
+            : tagged.slice(0, platform.limit);
       });
 
       setGeneratedContent(mockContent);
@@ -416,6 +276,83 @@ Please create ONE post for ${
     }
   }, [scheduleDate]);
 
+  // Route each platform to its own backend endpoint (backend: src/routes/*Route.ts).
+  const publishToPlatform = async (
+    platformId: string,
+    content: string,
+    images: File[],
+    documents: File[]
+  ) => {
+    const multipart = (textField: string, files: File[], max: number) => {
+      const fd = new FormData();
+      fd.append(textField, content);
+      files.slice(0, max).forEach((f) => fd.append("files", f));
+      return fd;
+    };
+    switch (platformId) {
+      case "linkedin":
+        return images.length + documents.length > 0
+          ? api.post("/access/linkedin/imgVideoShare", multipart("caption", [...images, ...documents], 10))
+          : api.post("/access/linkedin/textShare", { text: content });
+      case "twitter":
+        return images.length > 0
+          ? api.post("/access/twitter/shareImgWithTweet", multipart("text", images, 4))
+          : api.post("/access/twitter/shareTweet", { text: content });
+      case "threads":
+        return api.post("/access/threads/share", multipart("text", images, 20));
+      case "instagram":
+        return api.post("/access/instagram/share", multipart("caption", images, 10));
+      case "reddit":
+        return api.post("/access/reddit/share", {
+          subreddit: redditMeta.subreddit,
+          title: redditMeta.title,
+          text: content,
+        });
+      default:
+        throw new Error(`Unsupported platform: ${platformId}`);
+    }
+  };
+
+  // Queue a post on the backend; its scheduler publishes it at `when`.
+  const schedulePost = async (
+    platformId: string,
+    content: string,
+    images: File[],
+    documents: File[],
+    when: Date
+  ) => {
+    const platform = platforms.find((p) => p.id === platformId);
+    const fd = new FormData();
+    fd.append("platform", platformId);
+    fd.append("text", content);
+    fd.append("scheduledAt", when.toISOString());
+    if (platformId === "reddit") {
+      fd.append("subreddit", redditMeta.subreddit);
+      fd.append("title", redditMeta.title);
+    }
+    const files = platformId === "linkedin" ? [...images, ...documents] : images;
+    files.slice(0, platform?.maxMedia ?? 0).forEach((f) => fd.append("files", f));
+    return api.post("/access/general/schedule", fd);
+  };
+
+  const validateBeforePublish = (): string | null => {
+    if (selectedPlatforms.includes("instagram") && !platformFiles.instagram?.images?.length) {
+      return "Instagram posts require at least one JPEG image. Attach one in the Instagram tab.";
+    }
+    if (selectedPlatforms.includes("reddit")) {
+      if (!redditMeta.subreddit.trim()) return "Reddit posts need a subreddit. Enter one in the Reddit tab.";
+      if (!redditMeta.title.trim()) return "Reddit posts need a title. Enter one in the Reddit tab.";
+    }
+    for (const id of selectedPlatforms) {
+      const platform = platforms.find((p) => p.id === id);
+      const length = generatedContent[id]?.length ?? 0;
+      if (platform && length > platform.limit) {
+        return `${platform.name} content exceeds the ${platform.limit.toLocaleString()} character limit. Please shorten it.`;
+      }
+    }
+    return null;
+  };
+
   const handleSchedulePost = async () => {
     // Validate that the selected date/time is not in the past
     if (isDateTimeInPast(scheduleDate, scheduleTime)) {
@@ -434,6 +371,12 @@ Please create ONE post for ${
       setError(
         `Please generate content for ${platformsWithoutContent.join(", ")} before scheduling.`
       );
+      return;
+    }
+
+    const validationError = validateBeforePublish();
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
@@ -472,53 +415,7 @@ Please create ONE post for ${
           const platformFilesData = platformFiles[platformId];
           const platformImages = platformFilesData?.images || [];
           const platformDocuments = platformFilesData?.documents || [];
-          const hasFiles = platformImages.length > 0 || platformDocuments.length > 0;
-
-          let response;
-
-          // LinkedIn has separate endpoints for text-only vs image/video posts
-          if (platformId === "linkedin") {
-            if (hasFiles) {
-              // LinkedIn image/video endpoint: /access/linkedin/imgVideoShare
-              // Body: FormData with 'caption' and 'files' (max 10 files)
-              const formData = new FormData();
-              formData.append("caption", content);
-              
-              // Combine images and documents as 'files' (LinkedIn accepts both)
-              const allFiles = [...platformImages, ...platformDocuments];
-              
-              // Limit to 10 files (LinkedIn's limit)
-              const filesToUpload = allFiles.slice(0, 10);
-              filesToUpload.forEach((file) => {
-                formData.append("files", file);
-              });
-
-              response = await api.post(`/access/linkedin/imgVideoShare`, formData);
-            } else {
-              // LinkedIn text-only endpoint: /access/linkedin/textShare
-              // Body: JSON with 'text' field
-              response = await api.post(`/access/linkedin/textShare`, {
-                text: content,
-              });
-            }
-          } else {
-            // Other platforms (Twitter, Reddit) - use generic endpoint
-            const formData = new FormData();
-            formData.append("content", content);
-            formData.append("scheduledFor", scheduledDateTime.toISOString());
-
-            // Append images
-            platformImages.forEach((image) => {
-              formData.append("images", image);
-            });
-
-            // Append documents
-            platformDocuments.forEach((document) => {
-              formData.append("documents", document);
-            });
-
-            response = await api.post(`/access/${platformId}/post`, formData);
-          }
+          const response = await schedulePost(platformId, content, platformImages, platformDocuments, scheduledDateTime);
 
           if (response.data?.success) {
             setPostingStatus((prev) => ({
@@ -625,6 +522,12 @@ Please create ONE post for ${
       return;
     }
 
+    const validationError = validateBeforePublish();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
     // Clear any previous errors
     setError("");
     setSuccess("");
@@ -659,52 +562,7 @@ Please create ONE post for ${
           const platformFilesData = platformFiles[platformId];
           const platformImages = platformFilesData?.images || [];
           const platformDocuments = platformFilesData?.documents || [];
-          const hasFiles = platformImages.length > 0 || platformDocuments.length > 0;
-
-          let response;
-
-          // LinkedIn has separate endpoints for text-only vs image/video posts
-          if (platformId === "linkedin") {
-            if (hasFiles) {
-              // LinkedIn image/video endpoint: /access/linkedin/imgVideoShare
-              // Body: FormData with 'caption' and 'files' (max 10 files)
-              const formData = new FormData();
-              formData.append("caption", content);
-              
-              // Combine images and documents as 'files' (LinkedIn accepts both)
-              const allFiles = [...platformImages, ...platformDocuments];
-              
-              // Limit to 10 files (LinkedIn's limit)
-              const filesToUpload = allFiles.slice(0, 10);
-              filesToUpload.forEach((file) => {
-                formData.append("files", file);
-              });
-
-              response = await api.post(`/access/linkedin/imgVideoShare`, formData);
-            } else {
-              // LinkedIn text-only endpoint: /access/linkedin/textShare
-              // Body: JSON with 'text' field
-              response = await api.post(`/access/linkedin/textShare`, {
-                text: content,
-              });
-            }
-          } else {
-            // Other platforms (Twitter, Reddit) - use generic endpoint
-            const formData = new FormData();
-            formData.append("content", content);
-
-            // Append images
-            platformImages.forEach((image) => {
-              formData.append("images", image);
-            });
-
-            // Append documents
-            platformDocuments.forEach((document) => {
-              formData.append("documents", document);
-            });
-
-            response = await api.post(`/access/${platformId}/post`, formData);
-          }
+          const response = await publishToPlatform(platformId, content, platformImages, platformDocuments);
 
           if (response.data?.success) {
             setPostingStatus((prev) => ({
@@ -1024,7 +882,7 @@ Please create ONE post for ${
             <CardContent>
               {Object.keys(generatedContent).length > 0 ? (
                 <Tabs defaultValue={selectedPlatforms[0]} className="w-full">
-                  <TabsList className="grid w-full grid-cols-3">
+                  <TabsList className="grid w-full" style={{ gridTemplateColumns: `repeat(${selectedPlatforms.length}, minmax(0, 1fr))` }}>
                     {selectedPlatforms.map((platformId) => {
                       const platform = platforms.find(
                         (p) => p.id === platformId
@@ -1088,6 +946,45 @@ Please create ONE post for ${
                                   : "✅ Within limit"}
                               </span>
                             </div>
+                          )}
+
+                          {platformId === "reddit" && (
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <Label htmlFor="reddit-subreddit" className="text-xs">
+                                  Subreddit
+                                </Label>
+                                <Input
+                                  id="reddit-subreddit"
+                                  placeholder="r/yoursubreddit"
+                                  value={redditMeta.subreddit}
+                                  onChange={(e) =>
+                                    setRedditMeta((m) => ({ ...m, subreddit: e.target.value }))
+                                  }
+                                  className="mt-1 bg-background/50"
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor="reddit-title" className="text-xs">
+                                  Title ({redditMeta.title.length}/300)
+                                </Label>
+                                <Input
+                                  id="reddit-title"
+                                  placeholder="Post title"
+                                  maxLength={300}
+                                  value={redditMeta.title}
+                                  onChange={(e) =>
+                                    setRedditMeta((m) => ({ ...m, title: e.target.value }))
+                                  }
+                                  className="mt-1 bg-background/50"
+                                />
+                              </div>
+                            </div>
+                          )}
+                          {platformId === "instagram" && (
+                            <p className="text-xs text-muted-foreground">
+                              Instagram requires at least one JPEG image — the text below is the caption.
+                            </p>
                           )}
 
                           <div className="relative">
@@ -1178,6 +1075,7 @@ Please create ONE post for ${
                             )}
 
                           {/* Platform-Specific File Upload */}
+                          {platform?.supportsMedia && (
                           <div className="space-y-3 border-t border-border/50 pt-4">
                             <div className="flex items-center justify-between">
                               <Label className="text-sm font-medium">
@@ -1210,6 +1108,7 @@ Please create ONE post for ${
                                   />
                                 </label>
                               </Button>
+                              {platform?.supportsDocuments && (
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -1238,6 +1137,7 @@ Please create ONE post for ${
                                   />
                                 </label>
                               </Button>
+                              )}
                             </div>
 
                             {/* Display Platform-Specific Files */}
@@ -1356,6 +1256,7 @@ Please create ONE post for ${
                               );
                             })()}
                           </div>
+                          )}
                         </div>
                       </TabsContent>
                     );

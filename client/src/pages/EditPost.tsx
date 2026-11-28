@@ -22,6 +22,7 @@ import {
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
+import { PLATFORMS } from "@/lib/platforms";
 
 // Mock data - in real app this would come from backend API
 const mockPosts = [
@@ -41,11 +42,8 @@ const mockPosts = [
   }
 ];
 
-const platforms = [
-  { id: "LinkedIn", name: "LinkedIn", color: "bg-blue-600" },
-  { id: "X", name: "X (Twitter)", color: "bg-gray-900" },
-  { id: "Reddit", name: "Reddit", color: "bg-orange-600" }
-];
+// Keyed by the label the backend stores in UserShare.platform
+const platforms = PLATFORMS.map((p) => ({ id: p.historyLabel, name: p.name, color: p.color, limit: p.limit }));
 
 export default function EditPost() {
   const { id } = useParams();
@@ -177,18 +175,8 @@ export default function EditPost() {
     navigate("/history");
   };
 
-  const getCharacterCount = (platform: string) => {
-    switch (platform) {
-      case "X":
-        return 280;
-      case "LinkedIn":
-        return 3000;
-      case "Reddit":
-        return 40000;
-      default:
-        return 280;
-    }
-  };
+  const getCharacterCount = (platform: string) =>
+    platforms.find((p) => p.id === platform)?.limit ?? 280;
 
   const isOverLimit = (platform: string) => {
     return content.length > getCharacterCount(platform);

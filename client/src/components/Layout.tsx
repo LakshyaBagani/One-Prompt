@@ -29,6 +29,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import Logo from "./Logo";
 import { getResponseMessage, getErrorMessage } from "@/lib/apiMessages";
+import { PLATFORMS, type Connections, type PlatformId } from "@/lib/platforms";
 
 const navigationItems = [
   { title: "Dashboard", url: "/dashboard", icon: Home },
@@ -38,15 +39,23 @@ const navigationItems = [
   { title: "Settings", url: "/dashboard/settings", icon: Settings },
 ];
 
-function AppSidebar({ linkedInStatus }: { linkedInStatus: boolean | null }) {
+const CONNECTIONS_KEY = "platformConnections";
+
+function AppSidebar({
+  connections,
+  onDisconnect,
+}: {
+  connections: Connections | null;
+  onDisconnect: (platformId: PlatformId) => void;
+}) {
   const { state, toggleSidebar } = useSidebar();
   const location = useLocation();
   const currentPath = location.pathname;
   const collapsed = state === "collapsed";
-  const { toast } = useToast();
 
-  const handleLinkedInLogin = async () => {
-    window.location.href = 'http://localhost:3000/access/linkedin/login'
+  // Every provider redirects back to /dashboard?code=...&state=<platform>:<nonce>
+  const handleConnect = (platformId: PlatformId) => {
+    window.location.href = `${getBaseURL()}/access/${platformId}/login`;
   };
 
   const isActive = (path: string) => currentPath === path;
@@ -121,33 +130,38 @@ function AppSidebar({ linkedInStatus }: { linkedInStatus: boolean | null }) {
               <h4 className="font-semibold text-sm mb-2">
                 Connected Platforms
               </h4>
-              <div className="flex flex-col space-y-1">
-                {linkedInStatus === false && (
-                  <div className="text-xs text-destructive font-medium">
-                    Expired
-                  </div>
-                )}
-                <div className="flex space-x-2">
-                  <button
-                    type="button"
-                    onClick={handleLinkedInLogin}
-                    disabled={linkedInStatus === true}
-                    className={`w-8 h-8 rounded flex items-center justify-center text-xs font-bold text-white ${
-                      linkedInStatus === true
-                        ? 'bg-blue-400 cursor-not-allowed opacity-60'
-                        : 'bg-blue-600 hover:bg-blue-700'
-                    }`}
-                    title={linkedInStatus === true ? "LinkedIn Already Connected" : "Connect LinkedIn"}
-                  >
-                    Li
-                  </button>
-                  <div className="w-8 h-8 bg-black rounded flex items-center justify-center">
-                    <span className="text-xs font-bold text-white">X</span>
-                  </div>
-                  <div className="w-8 h-8 bg-orange-500 rounded flex items-center justify-center">
-                    <span className="text-xs font-bold text-white">R</span>
-                  </div>
-                </div>
+              <p className="text-xs text-muted-foreground mb-3">
+                Click a platform to connect it, or a connected one to disconnect it.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {PLATFORMS.map((platform) => {
+                  const conn = connections?.[platform.id];
+                  const connected = conn?.connected === true;
+                  const title = connected
+                    ? `${platform.name} connected${conn?.username ? ` as ${conn.username}` : ""}. Click to disconnect.`
+                    : `Connect ${platform.name}`;
+                  return (
+                    <button
+                      key={platform.id}
+                      type="button"
+                      onClick={() => (connected ? onDisconnect(platform.id) : handleConnect(platform.id))}
+                      title={title}
+                      aria-label={title}
+                      data-platform={platform.id}
+                      data-connected={connected ? "true" : "false"}
+                      className={`relative w-8 h-8 rounded flex items-center justify-center text-xs font-bold ${platform.color} ${platform.textColor} ${
+                        connected
+                          ? "hover:opacity-80 transition-opacity"
+                          : "opacity-50 hover:opacity-100 transition-opacity"
+                      }`}
+                    >
+                      {platform.short}
+                      {connected && (
+                        <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-success border border-background" />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -161,7 +175,7 @@ export function Layout() {
   const { signOut, user } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
-  const [linkedInStatus, setLinkedInStatus] = useState<boolean | null>(null);
+  const [connections, setConnections] = useState<Connections | null>(null);
 
   const handleSignOut = async () => {
     try {
@@ -183,157 +197,120 @@ export function Layout() {
     }
   };
 
+  const refreshConnections = async () => {
+    try {
+      const response = await api.get("/access/general/connections");
+      const next: Connections | null = response.data?.connections ?? null;
+      if (next) {
+        localStorage.setItem(CONNECTIONS_KEY, JSON.stringify(next));
+        setConnections(next);
+      }
+    } catch (error: any) {
+      // 401 = not logged in yet; anything else is worth surfacing.
+      if (error?.response?.status !== 401) {
+        toast({
+          title: "Connection Status Error",
+          description: getErrorMessage(error, "Unable to fetch platform connection status."),
+          variant: "destructive",
+        });
+      }
+    }
+  };
 
+  const disconnectPlatform = async (platformId: PlatformId) => {
+    const platform = PLATFORMS.find((p) => p.id === platformId);
+    if (!platform || !window.confirm(`Disconnect ${platform.name}? Scheduled posts for it will fail until you reconnect.`)) return;
+    try {
+      const res = await api.delete(`/access/${platformId}/disconnect`);
+      toast({ title: `${platform.name} Disconnected`, description: getResponseMessage(res, `${platform.name} disconnected.`) });
+    } catch (err) {
+      toast({
+        title: `Could not disconnect ${platform.name}`,
+        description: getErrorMessage(err, "Please try again."),
+        variant: "destructive",
+      });
+    } finally {
+      await refreshConnections();
+    }
+  };
+
+  // OAuth callback: the `state` prefix tells us which provider sent the code.
   useEffect(() => {
-    const fetchToken = async () => {
+    const finishOAuth = async () => {
       const urlParams = new URLSearchParams(window.location.search);
       const code = urlParams.get("code");
+      const state = urlParams.get("state") ?? "";
+      const oauthError = urlParams.get("error_description") || urlParams.get("error");
 
-      console.log("code", code);
+      if (oauthError) {
+        toast({ title: "Authorization Cancelled", description: oauthError, variant: "destructive" });
+        navigate("/dashboard", { replace: true });
+        return;
+      }
+      if (!code) return;
 
-      if (code) {
-        try {
-          const res = await api.get(
-            `/access/linkedin/token`,
-            {
-              params: { code },
-            }
-          );
-          console.log("res", res);
-          const tokenMessage = getResponseMessage(
-            res,
-            "LinkedIn authorization successful."
-          );
-          toast({
-            title: "LinkedIn Authorized",
-            description: tokenMessage,
-          });
+      // Older LinkedIn flows sent an unprefixed state — treat those as LinkedIn.
+      const platformId = (state.includes(":") ? state.split(":")[0] : "linkedin") as PlatformId;
+      const platform = PLATFORMS.find((p) => p.id === platformId);
+      if (!platform) {
+        toast({ title: "Unknown Provider", description: `Unrecognised OAuth state "${state}".`, variant: "destructive" });
+        navigate("/dashboard", { replace: true });
+        return;
+      }
+
+      try {
+        // The state goes back too: the server checks its signature, and X's
+        // PKCE verifier is derived from it.
+        const params = state.includes(":") ? { code, state } : { code };
+        const res = await api.get(`/access/${platformId}/token`, { params });
+
+        // LinkedIn needs a second call to resolve the member URN before posting works.
+        if (platformId === "linkedin") {
           const accessToken = res.data?.response?.access_token;
-
-          if (accessToken) {
-            
-            try {
-              const userInfoRes = await api.post(
-                "/access/linkedin/info",
-                { accessToken }
-              );
-              console.log("userInfoRes", userInfoRes.data);
-              const infoMessage = getResponseMessage(
-                userInfoRes,
-                "LinkedIn account connected successfully."
-              );
-              toast({
-                title: "LinkedIn Connected",
-                description: infoMessage,
-              });
-
-              navigate("/dashboard", { replace: true });
-            } catch (userInfoErr) {
-              console.error("Error object:", userInfoErr);
-              const errorMessage = getErrorMessage(
-                userInfoErr,
-                "Failed to retrieve LinkedIn profile."
-              );
-              toast({
-                title: "LinkedIn Sync Failed",
-                description: errorMessage,
-                variant: "destructive",
-              });
-            }
-          } else {
-            toast({
-              title: "Authentication Failed",
-              description:
-                "Failed to get LinkedIn access token. Please try again.",
-              variant: "destructive",
-            });
-          }
-        } catch (err) {
-          console.error("Error fetching token:", err);
-          const errorMessage = getErrorMessage(
-            err,
-            "Failed to complete LinkedIn authentication."
-          );
-          toast({
-            title: "LinkedIn Authentication Error",
-            description: errorMessage,
-            variant: "destructive",
-          });
+          if (!accessToken) throw new Error("Failed to get LinkedIn access token. Please try again.");
+          await api.post("/access/linkedin/info", { accessToken });
         }
+
+        toast({
+          title: `${platform.name} Connected`,
+          description: getResponseMessage(res, `${platform.name} account connected successfully.`),
+        });
+        await refreshConnections();
+      } catch (err) {
+        console.error(`${platform.name} OAuth error:`, err);
+        toast({
+          title: `${platform.name} Connection Failed`,
+          description: getErrorMessage(err, `Failed to complete ${platform.name} authentication.`),
+          variant: "destructive",
+        });
+      } finally {
+        navigate("/dashboard", { replace: true });
       }
     };
 
-    fetchToken();
+    finishOAuth();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Check LinkedIn status on every reload and store in localStorage
+  // Load cached status immediately, then refresh from the API.
   useEffect(() => {
-    const checkLinkedInStatus = async () => {
+    if (!user) return;
+    const cached = localStorage.getItem(CONNECTIONS_KEY);
+    if (cached) {
       try {
-        const response = await api.get('/access/linkedin/status');
-        // Response format: { success: true, status: true/false }
-        const status = response.data?.status ?? null;
-        console.log("status", status);
-        
-        // Store status in localStorage
-        if (status !== null) {
-          localStorage.setItem('linkedInStatus', JSON.stringify(status));
-        }
-        
-        // Update state
-        setLinkedInStatus(status);
-      } catch (error: any) {
-        // Handle errors gracefully
-        // 404 = User not found (no LinkedIn connection)
-        // 401 = Unauthorized (but we don't want to log out user)
-        // Other errors = Set status to null (unknown)
-        let status = null;
-        if (error?.response?.status === 404) {
-          status = null; // No LinkedIn connection
-        } else {
-          status = null; // Unknown status
-        }
-        
-        // Store status in localStorage even if it's null
-        localStorage.setItem('linkedInStatus', JSON.stringify(status));
-        setLinkedInStatus(status);
-
-        if (error?.response?.status !== 404) {
-          const errorMessage = getErrorMessage(
-            error,
-            "Unable to fetch LinkedIn connection status."
-          );
-          toast({
-            title: "LinkedIn Status Error",
-            description: errorMessage,
-            variant: "destructive",
-          });
-        }
+        setConnections(JSON.parse(cached));
+      } catch {
+        // ignore corrupt cache
       }
-    };
-
-    // Only check if user is authenticated
-    if (user) {
-      // Load previous status from localStorage first (for immediate display)
-      const storedStatus = localStorage.getItem('linkedInStatus');
-      if (storedStatus !== null) {
-        try {
-          const parsedStatus = JSON.parse(storedStatus);
-          setLinkedInStatus(parsedStatus);
-        } catch (e) {
-          // If parsing fails, ignore and check fresh
-        }
-      }
-      
-      // Then check fresh status from API and update
-      checkLinkedInStatus();
     }
+    refreshConnections();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   return (
     <SidebarProvider>
       <div className="min-h-screen flex w-full bg-gradient-background">
-        <AppSidebar linkedInStatus={linkedInStatus} />
+        <AppSidebar connections={connections} onDisconnect={disconnectPlatform} />
         <main className="flex-1 overflow-auto">
           <div className="sticky top-0 z-10 bg-background/80 backdrop-blur-md border-b border-border/50">
             <div className="flex items-center justify-between h-16 px-6">

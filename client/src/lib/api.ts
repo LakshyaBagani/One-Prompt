@@ -1,7 +1,7 @@
 import axios from 'axios';
 
-// Centralized backend URL - change this to switch between environments
-const BACKEND_URL = 'http://localhost:3000';
+// Backend URL: set VITE_API_BASE_URL (see .env.example); defaults to a local server.
+const BACKEND_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
 
 // Create axios instance with base configuration
 const api = axios.create({

@@ -24,6 +24,9 @@ import {
 } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import api from "@/lib/api";
+import { PLATFORMS } from "@/lib/platforms";
+import { useToast } from "@/hooks/use-toast";
+import { getErrorMessage, getResponseMessage } from "@/lib/apiMessages";
 
 export default function PostHistory() {
   const [searchTerm, setSearchTerm] = useState("");
@@ -31,6 +34,25 @@ export default function PostHistory() {
   const [platformFilter, setPlatformFilter] = useState("all");
   const [posts, setPosts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const { toast } = useToast();
+
+  // Cancel a queued post, or put a failed one back in the queue.
+  const scheduledAction = async (post: any, action: "cancel" | "retry") => {
+    try {
+      const res =
+        action === "cancel"
+          ? await api.delete(`/access/general/scheduled/${post.scheduledId}`)
+          : await api.patch(`/access/general/scheduled/${post.scheduledId}`, {});
+      toast({ title: action === "cancel" ? "Post cancelled" : "Post requeued", description: getResponseMessage(res, "Done.") });
+      setPosts((prev) =>
+        action === "cancel"
+          ? prev.filter((p) => p.id !== post.id)
+          : prev.map((p) => (p.id === post.id ? { ...p, status: "scheduled", error: null } : p))
+      );
+    } catch (err) {
+      toast({ title: "Action failed", description: getErrorMessage(err, "Please try again."), variant: "destructive" });
+    }
+  };
   
 
   const getStatusIcon = (status: string) => {
@@ -88,7 +110,40 @@ export default function PostHistory() {
         
         if (response.data?.success && response.data?.userShare) {
           const postsData = response.data.userShare;
-          setPosts(Array.isArray(postsData) ? postsData : []);
+          // Backend rows are { id, text, platform, createdAt, postId }; the UI
+          // was written against a richer shape, so normalise here.
+          const normalised = (Array.isArray(postsData) ? postsData : []).map((row: any) => ({
+            id: row.id,
+            content: row.text ?? "",
+            platforms: row.platform ? [row.platform] : [],
+            status: "published",
+            publishedAt: row.createdAt,
+            postId: row.postId ?? null,
+            engagement: { views: 0, likes: 0, shares: 0, comments: 0 },
+            performance: "normal",
+          }));
+          // Posts still waiting in the scheduler (or that failed) come from
+          // /access/general/scheduled; published ones are already above.
+          let queued: any[] = [];
+          try {
+            const sched = await api.get('/access/general/scheduled');
+            queued = (sched.data?.scheduledPosts ?? [])
+              .filter((p: any) => p.status !== "published")
+              .map((p: any) => ({
+                id: `scheduled-${p.id}`,
+                scheduledId: p.id,
+                content: p.text || p.title || "",
+                platforms: [PLATFORMS.find((x) => x.id === p.platform)?.historyLabel ?? p.platform],
+                status: p.status === "failed" ? "failed" : "scheduled",
+                scheduledFor: p.scheduledAt,
+                error: p.status === "failed" ? p.lastError : null,
+                engagement: { views: 0, likes: 0, shares: 0, comments: 0 },
+                performance: "normal",
+              }));
+          } catch (e) {
+            console.warn('Could not load scheduled posts', e);
+          }
+          setPosts([...queued, ...normalised]);
         } else {
           console.warn('Unexpected response format:', response.data);
           setPosts([]);
@@ -158,9 +213,11 @@ export default function PostHistory() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Platforms</SelectItem>
-                <SelectItem value="LinkedIn">LinkedIn</SelectItem>
-                <SelectItem value="X">X (Twitter)</SelectItem>
-                <SelectItem value="Reddit">Reddit</SelectItem>
+                {PLATFORMS.map((p) => (
+                  <SelectItem key={p.id} value={p.historyLabel}>
+                    {p.name}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -220,10 +277,16 @@ export default function PostHistory() {
                           <ExternalLink className="w-4 h-4 mr-2" />
                           View on Platform
                         </DropdownMenuItem>
-                        {post.status === "failed" && (
-                          <DropdownMenuItem>
+                        {post.status === "failed" && post.scheduledId && (
+                          <DropdownMenuItem onClick={() => scheduledAction(post, "retry")}>
                             <RotateCcw className="w-4 h-4 mr-2" />
                             Retry
+                          </DropdownMenuItem>
+                        )}
+                        {post.scheduledId && (
+                          <DropdownMenuItem className="text-destructive" onClick={() => scheduledAction(post, "cancel")}>
+                            <XCircle className="w-4 h-4 mr-2" />
+                            Cancel scheduled post
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem className="text-destructive">
