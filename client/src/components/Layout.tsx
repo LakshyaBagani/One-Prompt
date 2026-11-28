@@ -49,6 +49,7 @@ function AppSidebar({
   onDisconnect: (platformId: PlatformId) => void;
 }) {
   const { state, toggleSidebar } = useSidebar();
+  const { toast } = useToast();
   const location = useLocation();
   const currentPath = location.pathname;
   const collapsed = state === "collapsed";
@@ -57,6 +58,14 @@ function AppSidebar({
   const handleConnect = (platformId: PlatformId) => {
     window.location.href = `${getBaseURL()}/access/${platformId}/login`;
   };
+
+  // The server reports configured=false when it has no OAuth app for a
+  // platform; those stay visible but cannot be connected yet.
+  const unavailable = PLATFORMS.filter(
+    (p) => connections?.[p.id]?.configured === false && connections?.[p.id]?.connected !== true
+  );
+  const notAvailableYet = (name: string) =>
+    toast({ title: "Not available yet", description: `Connecting ${name} isn't available yet. Check back soon.` });
 
   const isActive = (path: string) => currentPath === path;
   const getNavClasses = (active: boolean) =>
@@ -130,29 +139,44 @@ function AppSidebar({
               <h4 className="font-semibold text-sm mb-2">
                 Connected Platforms
               </h4>
-              <p className="text-xs text-muted-foreground mb-3">
-                Click a platform to connect it, or a connected one to disconnect it.
-              </p>
+              {unavailable.length < PLATFORMS.length && (
+                <p className="text-xs text-muted-foreground mb-3">
+                  Click a platform to connect it, or a connected one to disconnect it.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
                 {PLATFORMS.map((platform) => {
                   const conn = connections?.[platform.id];
                   const connected = conn?.connected === true;
+                  const available = connected || conn?.configured !== false;
                   const title = connected
                     ? `${platform.name} connected${conn?.username ? ` as ${conn.username}` : ""}. Click to disconnect.`
-                    : `Connect ${platform.name}`;
+                    : available
+                    ? `Connect ${platform.name}`
+                    : `${platform.name}: not available yet`;
                   return (
                     <button
                       key={platform.id}
                       type="button"
-                      onClick={() => (connected ? onDisconnect(platform.id) : handleConnect(platform.id))}
+                      onClick={() =>
+                        connected
+                          ? onDisconnect(platform.id)
+                          : available
+                          ? handleConnect(platform.id)
+                          : notAvailableYet(platform.name)
+                      }
                       title={title}
                       aria-label={title}
+                      aria-disabled={available ? undefined : true}
                       data-platform={platform.id}
                       data-connected={connected ? "true" : "false"}
+                      data-available={available ? "true" : "false"}
                       className={`relative w-8 h-8 rounded flex items-center justify-center text-xs font-bold ${platform.color} ${platform.textColor} ${
                         connected
                           ? "hover:opacity-80 transition-opacity"
-                          : "opacity-50 hover:opacity-100 transition-opacity"
+                          : available
+                          ? "opacity-50 hover:opacity-100 transition-opacity"
+                          : "opacity-25 grayscale cursor-not-allowed"
                       }`}
                     >
                       {platform.short}
@@ -163,6 +187,13 @@ function AppSidebar({
                   );
                 })}
               </div>
+              {unavailable.length > 0 && (
+                <p className="text-xs text-muted-foreground mt-3" data-testid="platforms-unavailable">
+                  {unavailable.length === PLATFORMS.length
+                    ? "Connecting platforms isn't available yet."
+                    : `Not available yet: ${unavailable.map((p) => p.name).join(", ")}.`}
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -243,7 +274,12 @@ export function Layout() {
       const oauthError = urlParams.get("error_description") || urlParams.get("error");
 
       if (oauthError) {
-        toast({ title: "Authorization Cancelled", description: oauthError, variant: "destructive" });
+        const notConfigured = urlParams.get("error") === "not_configured";
+        toast({
+          title: notConfigured ? "Not available yet" : "Authorization Cancelled",
+          description: oauthError,
+          variant: notConfigured ? undefined : "destructive",
+        });
         navigate("/dashboard", { replace: true });
         return;
       }

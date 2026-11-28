@@ -43,7 +43,11 @@ export default function PostHistory() {
         action === "cancel"
           ? await api.delete(`/access/general/scheduled/${post.scheduledId}`)
           : await api.patch(`/access/general/scheduled/${post.scheduledId}`, {});
-      toast({ title: action === "cancel" ? "Post cancelled" : "Post requeued", description: getResponseMessage(res, "Done.") });
+      const draft = post.status === "draft";
+      toast({
+        title: action === "cancel" ? (draft ? "Draft deleted" : "Post cancelled") : "Post requeued",
+        description: draft && action === "cancel" ? "The draft was removed." : getResponseMessage(res, "Done."),
+      });
       setPosts((prev) =>
         action === "cancel"
           ? prev.filter((p) => p.id !== post.id)
@@ -134,8 +138,10 @@ export default function PostHistory() {
                 scheduledId: p.id,
                 content: p.text || p.title || "",
                 platforms: [PLATFORMS.find((x) => x.id === p.platform)?.historyLabel ?? p.platform],
-                status: p.status === "failed" ? "failed" : "scheduled",
-                scheduledFor: p.scheduledAt,
+                status: p.status === "failed" ? "failed" : p.status === "draft" ? "draft" : "scheduled",
+                // Drafts have no time; they show when they were saved.
+                scheduledFor: p.status === "draft" ? null : p.scheduledAt,
+                savedAt: p.status === "draft" ? p.createdAt : null,
                 error: p.status === "failed" ? p.lastError : null,
                 engagement: { views: 0, likes: 0, shares: 0, comments: 0 },
                 performance: "normal",
@@ -227,7 +233,7 @@ export default function PostHistory() {
       {/* Posts List */}
       <div className="space-y-4">
         {filteredPosts.map((post, index) => (
-          <Card key={post.id} className="bg-gradient-card backdrop-blur-glass border-border/50 hover:shadow-glass transition-all duration-300" style={{ animationDelay: `${index * 0.1}s` }}>
+          <Card key={post.id} data-testid="history-post" data-status={post.status} className="bg-gradient-card backdrop-blur-glass border-border/50 hover:shadow-glass transition-all duration-300" style={{ animationDelay: `${index * 0.1}s` }}>
             <CardContent className="p-6">
               <div className="space-y-4">
                 {/* Header */}
@@ -251,6 +257,12 @@ export default function PostHistory() {
                         <div className="flex items-center gap-1">
                           <Clock className="w-4 h-4" />
                           <span>Scheduled for {formatDate(post.scheduledFor)}</span>
+                        </div>
+                      )}
+                      {post.savedAt && (
+                        <div className="flex items-center gap-1">
+                          <Calendar className="w-4 h-4" />
+                          <span>Saved {formatDate(post.savedAt)}</span>
                         </div>
                       )}
                       {post.error && (
@@ -286,7 +298,7 @@ export default function PostHistory() {
                         {post.scheduledId && (
                           <DropdownMenuItem className="text-destructive" onClick={() => scheduledAction(post, "cancel")}>
                             <XCircle className="w-4 h-4 mr-2" />
-                            Cancel scheduled post
+                            {post.status === "draft" ? "Delete draft" : "Cancel scheduled post"}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem className="text-destructive">

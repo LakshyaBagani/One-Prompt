@@ -84,6 +84,15 @@ export const PLATFORMS: Platform[] = [
 
 export const findPlatform = (id: string) => PLATFORMS.find((p) => p.id === id);
 
-/** Connection state returned by GET /access/general/connections */
-export type ConnectionState = { connected: boolean; username: string | null; expiresAt: string | null };
+/**
+ * Connection state returned by GET /access/general/connections.
+ * `configured: false` means the server has no OAuth app for the platform
+ * yet, so it cannot be connected.
+ */
+export type ConnectionState = {
+  connected: boolean;
+  username: string | null;
+  expiresAt: string | null;
+  configured?: boolean;
+};
 export type Connections = Record<PlatformId, ConnectionState>;

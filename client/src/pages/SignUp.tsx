@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,6 +25,26 @@ export default function SignUp() {
   const { toast } = useToast();
   const { setUser } = useAuth();
   const navigate = useNavigate();
+  // Sign-up needs an emailed code. When the server cannot send email it
+  // says so (GET /auth/options) and the form explains it up front.
+  const [signupClosed, setSignupClosed] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get('/auth/options')
+      .then((res) => {
+        if (active && res.data?.signup === false) {
+          setSignupClosed(res.data?.message || "Email verification isn't available yet, so new accounts can't be created right now.");
+        }
+      })
+      .catch(() => {
+        // Unknown: keep the form; the sign-up call reports any problem.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -79,6 +99,13 @@ export default function SignUp() {
       console.error('SignUp error:', error);
       
       let errorMessage = 'An error occurred during sign up';
+
+      if (error.response?.status === 503) {
+        const message = error.response?.data?.message || "Email verification isn't available yet, so new accounts can't be created right now.";
+        setSignupClosed(message);
+        toast({ title: "Sign-up not available yet", description: message });
+        return;
+      }
       
       if (error.response?.data?.message) {
         errorMessage = error.response.data.message;
@@ -222,6 +249,11 @@ export default function SignUp() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {step === 'form' && signupClosed && (
+              <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg" role="status" data-testid="signup-unavailable">
+                <p className="text-sm text-amber-600">{signupClosed}</p>
+              </div>
+            )}
             {step === 'form' ? (
               <form onSubmit={handleSignUp} className="space-y-4">
                 <div className="space-y-2">
@@ -276,8 +308,8 @@ export default function SignUp() {
                   </div>
                 </div>
 
-                <Button type="submit" className="w-full" disabled={loading}>
-                  {loading ? 'Creating Account...' : 'Create Account'}
+                <Button type="submit" className="w-full" disabled={loading || !!signupClosed}>
+                  {loading ? 'Creating Account...' : signupClosed ? 'Sign-up not available yet' : 'Create Account'}
                 </Button>
               </form>
             ) : (

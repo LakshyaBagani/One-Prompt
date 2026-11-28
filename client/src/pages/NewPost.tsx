@@ -34,6 +34,7 @@ import {
   SlidersHorizontal,
   CheckCircle2,
   AlertTriangle,
+  Save,
 } from "lucide-react";
 import Logo from "@/components/Logo";
 import api from "@/lib/api";
@@ -81,6 +82,7 @@ export default function NewPost() {
   const [error, setError] = useState<string>("");
   const [success, setSuccess] = useState<string>("");
   const [isPosting, setIsPosting] = useState(false);
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [postingStatus, setPostingStatus] = useState<{
     [key: string]: "pending" | "posting" | "success" | "error";
   }>({});
@@ -616,11 +618,9 @@ export default function NewPost() {
       if (errorCount > 0) {
         const errorPlatforms = results
           .filter((r) => !r.success)
-          .map((r) => r.platform)
-          .join(", ");
-        setError(
-          `Failed to schedule posts for: ${errorPlatforms}. Please try again.`
-        );
+          .map((r) => (r.error ? `${r.platform} (${r.error})` : r.platform))
+          .join("; ");
+        setError(`Failed to schedule posts for ${errorPlatforms}`);
       }
 
       // Navigate to history if all successful
@@ -644,6 +644,41 @@ export default function NewPost() {
     } finally {
       setIsPosting(false);
     }
+  };
+
+  // Keep the posts as drafts on the server. No connected account is needed,
+  // and they show in Post History. Attachments are not saved with a draft.
+  const handleSaveDraft = async () => {
+    const ids = selectedPlatforms.filter(
+      (id) => generatedContent[id]?.trim() || (id === "reddit" && redditMeta.title.trim())
+    );
+    if (ids.length === 0) {
+      setError("Generate or write a post before saving a draft.");
+      return;
+    }
+    setError("");
+    setSuccess("");
+    setIsSavingDraft(true);
+    const failed: string[] = [];
+    for (const id of ids) {
+      const name = platforms.find((p) => p.id === id)?.name ?? id;
+      try {
+        await api.post("/access/general/drafts", {
+          platform: id,
+          text: generatedContent[id] ?? "",
+          ...(id === "reddit" ? { title: redditMeta.title, subreddit: redditMeta.subreddit } : {}),
+        });
+      } catch (err) {
+        failed.push(`${name}: ${getErrorMessage(err, "could not save the draft")}`);
+      }
+    }
+    setIsSavingDraft(false);
+    const saved = ids.length - failed.length;
+    if (saved > 0) {
+      setSuccess(`Saved ${saved} draft${saved === 1 ? "" : "s"}. Find ${saved === 1 ? "it" : "them"} in Post History.`);
+      toast({ title: "Draft saved", description: `Saved ${saved} draft${saved === 1 ? "" : "s"} to Post History.` });
+    }
+    if (failed.length > 0) setError(`Could not save drafts for ${failed.join("; ")}`);
   };
 
   const handlePostNow = async () => {
@@ -763,11 +798,9 @@ export default function NewPost() {
       if (errorCount > 0) {
         const errorPlatforms = results
           .filter((r) => !r.success)
-          .map((r) => r.platform)
-          .join(", ");
-        setError(
-          `Failed to post to: ${errorPlatforms}. Please try again.`
-        );
+          .map((r) => (r.error ? `${r.platform} (${r.error})` : r.platform))
+          .join("; ");
+        setError(`Failed to post to ${errorPlatforms}`);
       }
 
       // Navigate to history if all successful
@@ -1754,6 +1787,16 @@ export default function NewPost() {
                     )}
                   </Button>
                 </div>
+                <Button
+                  data-testid="save-draft-button"
+                  onClick={handleSaveDraft}
+                  variant="ghost"
+                  className="w-full"
+                  disabled={isSavingDraft || isPosting || Object.keys(generatedContent).length === 0}
+                >
+                  <Save className="w-4 h-4 mr-2" />
+                  {isSavingDraft ? "Saving draft..." : "Save as draft"}
+                </Button>
               </CardContent>
             </Card>
           )}
