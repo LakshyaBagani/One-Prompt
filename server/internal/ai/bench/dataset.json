@@ -1,0 +1,120 @@
+[
+  {
+    "id": "launch-oneprompt",
+    "kind": "project launch",
+    "brief": {
+      "idea": "finally shipped one-prompt. write one idea, get a post for linkedin/x/threads/insta/reddit. go backend, react front. oauth for all 5, scheduling w/ a postgres queue. took ~4 months of weekends. free tier = 4 posts. would love feedback from ppl who post on multiple platforms",
+      "goal": "announce", "tone": "conversational", "length": "standard",
+      "links": ["https://oneprompt.example.com"], "imageCount": 1
+    }
+  },
+  {
+    "id": "lesson-outage",
+    "kind": "lesson learned",
+    "brief": {
+      "idea": "prod went down for 47 min last tue. root cause: migration added a NOT NULL col w/o default on a 12M row table, locked writes. rollback didnt help bc the new app version was already deployed and expected the column. lesson: expand/contract migrations, never ship schema + code change in the same deploy. wrote a migration checklist for the team after",
+      "goal": "lesson", "tone": "storytelling", "length": "standard", "imageCount": 0
+    }
+  },
+  {
+    "id": "hiring-backend",
+    "kind": "hiring",
+    "brief": {
+      "idea": "we're hiring 2 backend engineers (go, postgres) at Fieldnote. small team (9 ppl) building inspection software for solar farms. remote within india, 30-45 LPA. async standups, no on-call for the first 3 months. apply link in comments pls",
+      "goal": "hire", "tone": "professional", "length": "standard",
+      "links": ["https://fieldnote.example.com/careers"], "imageCount": 1
+    }
+  },
+  {
+    "id": "insight-index",
+    "kind": "technical insight",
+    "brief": {
+      "idea": "spent a day on why our dashboard query took 8s. EXPLAIN showed a seq scan even though we have an index on (user_id, created_at). the query had user_id IN (...) with ~500 ids + created_at > now() - interval '30 days' ORDER BY created_at. planner gave up on the index. rewrote it as a join against unnest(array) + LATERAL, now 120ms. lesson: IN lists over ~100 items are worth checking with EXPLAIN",
+      "goal": "lesson", "tone": "professional", "audience": "backend engineers", "length": "standard", "imageCount": 0
+    }
+  },
+  {
+    "id": "milestone-razorpay",
+    "kind": "career milestone",
+    "brief": {
+      "idea": "today is my last day at Razorpay after 4 years. joined as an intern, leaving as a senior SDE. worked on payouts and the reconciliation service. starting at a 6 person startup next month, can't share the name yet. grateful to my managers Anika and Dev",
+      "goal": "announce", "tone": "storytelling", "length": "standard", "emoji": true, "imageCount": 1
+    }
+  },
+  {
+    "id": "update-inkwell",
+    "kind": "product update",
+    "brief": {
+      "idea": "v2.3 of our notes app Inkwell is out: offline mode finally (syncs when you're back online, conflicts shown side by side), 40% smaller install, dark mode on android. ios offline mode next month. thanks to the 200 beta testers who found the sync bugs",
+      "goal": "announce", "tone": "professional", "length": "short",
+      "links": ["https://inkwell.example.com/changelog"], "imageCount": 1
+    }
+  },
+  {
+    "id": "recap-gophercon",
+    "kind": "event recap",
+    "brief": {
+      "idea": "was at GopherCon India in pune last weekend. best talk for me: profiling in production by someone from Zerodha, used pprof labels to split cpu by tenant. also PGO in go 1.21+, they got ~7% cpu back. met 3 people building ingest pipelines like ours. my takeaway: profile in prod, not just in benchmarks",
+      "goal": "lesson", "tone": "conversational", "length": "standard", "imageCount": 1
+    }
+  },
+  {
+    "id": "opinion-standups",
+    "kind": "opinion",
+    "brief": {
+      "idea": "hot take: daily standups are mostly status theatre for teams under 6. we replaced ours with a written async update in slack at 10am + one 30-min sync on mondays. 3 months in: fewer interruptions, blockers still get raised (faster actually, people post them when they happen). downside: lost some casual chat, so we added an optional friday call",
+      "goal": "discussion", "tone": "bold", "length": "standard", "imageCount": 0
+    }
+  },
+  {
+    "id": "tip-git-fixup",
+    "kind": "beginner tip",
+    "brief": {
+      "idea": "tip for ppl new to git: use git commit --fixup <sha> and then git rebase -i --autosquash to fold review fixes into the right commit instead of piling up 'fix typo' commits. wish someone told me this in my first year. works best with small PRs",
+      "goal": "lesson", "tone": "conversational", "audience": "junior developers", "length": "short", "imageCount": 0
+    }
+  },
+  {
+    "id": "failure-mealmap",
+    "kind": "failure story",
+    "brief": {
+      "idea": "shutting down my side project Mealmap after 14 months. 2,100 signups, 38 paying users at $4/mo. people liked planning meals but didn't come back after week 2. i kept building features instead of talking to users. keeping the domain, open sourcing the code next week",
+      "goal": "lesson", "tone": "storytelling", "length": "long", "imageCount": 1
+    }
+  },
+  {
+    "id": "oss-first-pr",
+    "kind": "open source contribution",
+    "brief": {
+      "idea": "my first PR to the Go standard library got merged!! small fix in the net/http docs for Server.Shutdown, the example leaked a goroutine. took 3 rounds of review over 5 weeks. reviewers were really kind. if you want to start contributing, docs fixes are a good way in",
+      "goal": "announce", "tone": "conversational", "length": "short", "emoji": true, "imageCount": 1
+    }
+  },
+  {
+    "id": "promo-rawhide",
+    "kind": "small business launch",
+    "brief": {
+      "idea": "launching my handmade leather wallet line Rawhide Co this saturday. vegetable tanned leather from a tannery in kanpur, hand stitched, 3 designs. 25 pieces in the first batch. preorders open on the site, ships across india in 5-7 days",
+      "goal": "promote", "tone": "conversational", "length": "short", "emoji": true,
+      "links": ["https://rawhide.example.com"], "imageCount": 2
+    }
+  },
+  {
+    "id": "learning-raft",
+    "kind": "learning in public",
+    "brief": {
+      "idea": "finished the MIT 6.824 distributed systems labs (raft) on my own, took 11 weeks of evenings. lab 2C (persistence) took the longest, my tests kept failing about 1 in 50 runs because of a race in my apply loop. wrote up notes on every bug i hit",
+      "goal": "lesson", "tone": "conversational", "length": "standard",
+      "links": ["https://blog.example.com/raft-notes"], "imageCount": 0
+    }
+  },
+  {
+    "id": "event-workshop",
+    "kind": "event promotion",
+    "brief": {
+      "idea": "hosting a free intro to postgres performance workshop for students in bangalore, 14 dec 10am-1pm at our HSR layout office. 40 seats. bring a laptop. covers EXPLAIN, indexes and common mistakes. registration link below, free for students only",
+      "goal": "promote", "tone": "professional", "length": "short",
+      "links": ["https://forms.example.com/pg-workshop"], "subreddits": ["bangalore", "PostgreSQL"], "imageCount": 1
+    }
+  }
+]

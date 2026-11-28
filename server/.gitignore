@@ -2,3 +2,4 @@
 uploads/
 bin/
 *.test
+internal/ai/bench/out/
