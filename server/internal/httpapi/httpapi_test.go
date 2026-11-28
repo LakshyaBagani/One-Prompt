@@ -71,6 +71,7 @@ func newHarness(t *testing.T, tweak ...func(*config.Config)) *harness {
 		LinkedIn: app("li"), X: app("x"), Threads: app("th"), Instagram: app("ig"), Reddit: app("rd"),
 		RedditUserAgent: "web:test:v1 (by /u/test)", InstagramGraphVersion: "v27.0", ThreadsGraphVersion: "v1.0",
 		OpenRouterAPIKey: "or-key", OpenRouterModel: "openai/gpt-oss-20b:free", OpenAIAPIKey: "oa-key", OpenAIModel: "gpt-6-luna",
+		AIDailyLimitFree: 30, AIDailyLimitPro: 300,
 	}
 	for _, f := range tweak {
 		f(cfg)
@@ -83,8 +84,9 @@ func newHarness(t *testing.T, tweak ...func(*config.Config)) *harness {
 	srv := &Server{
 		Cfg: cfg, Store: store, Tokens: tokens, Mail: h.mail, OAuth: oc, Media: mediaStore, Log: testutil.Logger(),
 		Publisher: &publish.Service{Store: store, OAuth: oc, HTTP: hc, Media: mediaStore, Cfg: cfg, Log: testutil.Logger(), PollInterval: time.Millisecond, PollTimeout: time.Second},
-		AI: ai.NewClient(ai.Config{OpenRouterKey: cfg.OpenRouterAPIKey, OpenRouterModel: cfg.OpenRouterModel, OpenAIKey: cfg.OpenAIAPIKey, OpenAIModel: cfg.OpenAIModel}, hc),
 	}
+	srv.AI = ai.NewClient(ai.Config{OpenRouterKey: cfg.OpenRouterAPIKey, OpenRouterModel: cfg.OpenRouterModel, OpenAIKey: cfg.OpenAIAPIKey, OpenAIModel: cfg.OpenAIModel, Backoff: time.Millisecond}, hc)
+	srv.Engine = &ai.Engine{Model: srv.AI, Log: testutil.Logger()}
 	h.ts = httptest.NewServer(srv.Handler())
 	t.Cleanup(h.ts.Close)
 	mediaStore.BaseURL = h.ts.URL
@@ -495,50 +497,318 @@ func TestScheduledPostsCRUD(t *testing.T) {
 
 // ------------------------------------------------------------------ AI
 
-func TestAIDraftFallsBackAndRespectsLimits(t *testing.T) {
+// aiReplies answers every chat completion with a valid reply for the
+// schema the request asks for, and counts calls per schema.
+type aiReplies struct {
+	mu     sync.Mutex
+	calls  map[string]int
+	bodies []map[string]any
+}
+
+const liBody = "The switch took three days. Workers claim jobs with SKIP LOCKED, so the queue itself was quick to build.\n\nMost of the time went into retries and making every job safe to run twice. That meant reading each handler and asking what happens if it runs again halfway through.\n\nFor a small team, one less service matters: one fewer thing to back up, watch and get paged about.\n\nRedis did its job well. We just had no need for a second system at our volume.\n\nIf you run a small team, which piece of infrastructure did you remove last?"
+
+func aiReplyFor(schema string) any {
+	var v any
+	switch schema {
+	case "factcheck":
+		return map[string]any{"drafts": []any{}}
+	case "linkedin_variant":
+		v = map[string]any{"angle": "result first", "why": "leads with the outcome", "hook": "Our job queue now runs on Postgres instead of Redis.", "body": liBody, "hashtags": []string{"#PostgreSQL"}, "firstComment": "", "charCount": 0}
+	case "twitter_variant":
+		v = map[string]any{"angle": "a", "why": "b", "post": "Moved our job queue from Redis to Postgres. Retries took most of the work.", "hashtags": []string{}, "thread": []string{}}
+	case "threads_variant":
+		v = map[string]any{"angle": "a", "why": "b", "hook": "We moved our job queue off Redis.", "body": "Retries took most of the work. Anyone else running a queue in Postgres?", "topicTag": "", "chain": []string{}}
+	case "instagram_variant":
+		v = map[string]any{"angle": "a", "why": "b", "hook": "Our job queue lives in Postgres now.", "body": "Retries took most of the work. What would you move next?", "hashtags": []string{"#postgres", "#backend", "#devlife"}, "hashtagPlacement": "caption", "altText": "Diagram of a job queue"}
+	case "reddit_variant":
+		v = map[string]any{"angle": "a", "why": "b", "title": "Moved our job queue from Redis to Postgres", "body": "We moved our job queue to Postgres with SKIP LOCKED. Retries were the hard part. Has anyone else done this?", "subreddits": []any{map[string]any{"name": "PostgreSQL", "reason": "topic"}}}
+	}
+	return v
+}
+
+func (a *aiReplies) handler(w http.ResponseWriter, r *testutil.Request) {
+	rf, _ := r.JSON["response_format"].(map[string]any)
+	js, _ := rf["json_schema"].(map[string]any)
+	name, _ := js["name"].(string)
+	a.mu.Lock()
+	if a.calls == nil {
+		a.calls = map[string]int{}
+	}
+	a.calls[name]++
+	a.bodies = append(a.bodies, r.JSON)
+	a.mu.Unlock()
+	content, _ := json.Marshal(aiReplyFor(name))
+	if r.JSON["stream"] == true {
+		w.Header().Set("Content-Type", "text/event-stream")
+		text := string(content)
+		for i := 0; i < len(text); i += 40 {
+			end := min(i+40, len(text))
+			chunk, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"content": text[i:end]}}}})
+			fmt.Fprintf(w, "data: %s\n\n", chunk)
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":400}}\n\ndata: [DONE]\n\n")
+		return
+	}
+	testutil.WriteJSON(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(content)}}},
+		"usage": map[string]any{"prompt_tokens": 1000, "completion_tokens": 400}})
+}
+
+func (a *aiReplies) total() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, c := range a.calls {
+		n += c
+	}
+	return n
+}
+
+func TestAIDraftKeepsTheOriginalContract(t *testing.T) {
 	h := newHarness(t)
 	token := h.signup("ai@example.com")
 	h.mock.JSON("POST openrouter.ai/api/v1/chat/completions", 401, map[string]any{"error": map[string]any{"message": "No auth credentials found"}})
-	var calls int
+	replies := &aiReplies{}
 	h.mock.Handle("POST api.openai.com/v1/chat/completions", func(w http.ResponseWriter, r *testutil.Request) {
-		calls++
-		if r.JSON["model"] != "gpt-6-luna" || r.JSON["max_completion_tokens"] == nil || r.JSON["temperature"] != nil {
+		rf, _ := r.JSON["response_format"].(map[string]any)
+		js, _ := rf["json_schema"].(map[string]any)
+		if r.JSON["model"] != "gpt-6-luna" || r.JSON["max_completion_tokens"] == nil || r.JSON["temperature"] != nil || js["strict"] != true {
 			testutil.WriteJSON(w, 400, map[string]any{"error": map[string]any{"message": "bad request shape"}})
 			return
 		}
-		text := "X: " + strings.Repeat("word ", 120) // ~600 chars, over X's 280
-		testutil.WriteJSON(w, 200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": text}}}})
+		replies.handler(w, r)
 	})
-	r := h.do("POST", "/ai/draft", map[string]any{"prompt": "launch day", "platform": "twitter"}, token)
+	r := h.do("POST", "/ai/draft", map[string]any{"prompt": "moved our job queue from redis to postgres, retries were the hard part", "platform": "twitter"}, token)
 	h.expect(r, 200, "")
 	content := r.body["content"].(string)
-	if auth.Len(content) > 280 || r.body["provider"] != "openai" || r.body["model"] != "gpt-6-luna" || strings.HasPrefix(content, "X:") {
+	if auth.Len(content) > 280 || r.body["provider"] != "openai" || r.body["model"] != "gpt-6-luna" || r.body["platform"] != "twitter" {
 		t.Fatalf("draft (%d chars) = %v", auth.Len(content), r.body)
 	}
-	if h.mock.Count("POST openrouter.ai/api/v1/chat/completions") != 1 || calls != 2 {
-		t.Fatalf("openrouter calls %d, openai calls %d (draft + shorten)", h.mock.Count("POST openrouter.ai/api/v1/chat/completions"), calls)
+	if vs, _ := r.body["variants"].([]any); len(vs) != 3 {
+		t.Fatalf("variants = %v", r.body["variants"])
 	}
-	// OpenRouter is skipped after it rejected the key.
+	// The parallel variant calls each try OpenRouter first (they race the
+	// first 401), then fall back to OpenAI.
+	tried := h.mock.Count("POST openrouter.ai/api/v1/chat/completions")
+	if tried < 1 || tried > 3 {
+		t.Fatalf("OpenRouter is tried first, once per parallel call: %d", tried)
+	}
+	// OpenRouter is skipped for a while after it rejected the key.
 	h.do("POST", "/ai/draft", map[string]any{"prompt": "again", "platform": "linkedin"}, token)
-	if h.mock.Count("POST openrouter.ai/api/v1/chat/completions") != 1 {
+	if h.mock.Count("POST openrouter.ai/api/v1/chat/completions") != tried {
 		t.Fatal("OpenRouter should be skipped for a while after a 401")
 	}
-
-	h.mock.JSON("POST api.openai.com/v1/chat/completions", 200, map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": "# Why Go?\n\nBecause it is simple."}}}})
-	r = h.do("POST", "/ai/draft", map[string]any{"prompt": "go", "platform": "reddit"}, token)
-	if r.body["title"] != "Why Go?" || r.body["body"] != "Because it is simple." {
+	r = h.do("POST", "/ai/draft", map[string]any{"prompt": "moved our job queue from redis to postgres", "platform": "reddit"}, token)
+	if r.body["title"] != "Moved our job queue from Redis to Postgres" || !strings.HasPrefix(r.body["body"].(string), "We moved") || !strings.HasPrefix(r.body["content"].(string), "Moved our job queue from Redis to Postgres\n\n") {
 		t.Fatalf("reddit draft = %v", r.body)
 	}
 	h.expect(h.do("POST", "/ai/draft", map[string]any{"platform": "twitter"}, token), 400, "Prompt is required")
 	h.expect(h.do("POST", "/ai/draft", map[string]any{"prompt": "x", "platform": "myspace"}, token), 400, "Unsupported platform: myspace")
+	h.expect(h.do("POST", "/ai/draft", map[string]any{"prompt": strings.Repeat("a", 5001), "platform": "twitter"}, token), 400, "Prompt is too long (max 5000 characters)")
 	h.mock.JSON("POST api.openai.com/v1/chat/completions", 429, map[string]any{"error": map[string]any{"message": "Rate limit reached"}})
+	before := h.mock.Count("POST api.openai.com/v1/chat/completions")
 	h.expect(h.do("POST", "/ai/draft", map[string]any{"prompt": "x", "platform": "threads"}, token), 502, "AI provider error: Rate limit reached")
+	if n := h.mock.Count("POST api.openai.com/v1/chat/completions") - before; n != 9 {
+		t.Fatalf("a 429 is retried twice (3 attempts) for each of the 3 parallel variant calls, got %d", n)
+	}
+}
+
+func TestAIGenerateAllPlatformsInOneCall(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) { c.OpenRouterAPIKey = "" })
+	token := h.signup("gen@example.com")
+	replies := &aiReplies{}
+	h.mock.Handle("POST api.openai.com/v1/chat/completions", replies.handler)
+	r := h.do("POST", "/ai/generate", map[string]any{
+		"idea":      "moved our job queue from redis to postgres using SKIP LOCKED. took three days, retries were the hard part. small team",
+		"platforms": []string{"linkedin", "twitter", "threads", "instagram", "reddit"},
+		"tone":      "conversational", "goal": "lesson", "length": "standard", "imageCounts": map[string]int{"instagram": 1},
+	}, token)
+	h.expect(r, 200, "")
+	results := r.body["results"].(map[string]any)
+	for _, p := range []string{"linkedin", "twitter", "threads", "instagram", "reddit"} {
+		res, ok := results[p].(map[string]any)
+		if !ok {
+			t.Fatalf("no result for %s: %v", p, r.body)
+		}
+		vs := res["variants"].([]any)
+		v := vs[0].(map[string]any)
+		if len(vs) != 3 || v["text"] == "" || v["checks"] == nil || res["promptVersion"] == "" {
+			t.Fatalf("%s result = %v", p, res)
+		}
+	}
+	li := results["linkedin"].(map[string]any)["variants"].([]any)[0].(map[string]any)
+	if !strings.HasSuffix(li["text"].(string), "#PostgreSQL") || li["hook"] == "" {
+		t.Fatalf("linkedin variant = %v", li)
+	}
+	if w := results["instagram"].(map[string]any)["warnings"].([]any); len(w) != 0 {
+		t.Fatalf("an image was attached for Instagram, no warning expected: %v", w)
+	}
+	q := r.body["aiQuota"].(map[string]any)
+	if q["used"].(float64) != 5 || q["limit"].(float64) != 30 || q["remaining"].(float64) != 25 {
+		t.Fatalf("aiQuota = %v", q)
+	}
+	var n int
+	h.store.Pool().QueryRow(context.Background(), `SELECT count(*) FROM "AIUsage" WHERE "status" = 'done' AND "promptTokens" > 0`).Scan(&n) //nolint:errcheck
+	if n != 5 {
+		t.Fatalf("usage rows done = %d", n)
+	}
+	me := h.do("GET", "/auth/me", nil, token)
+	if me.body["aiQuota"].(map[string]any)["used"].(float64) != 5 {
+		t.Fatalf("/auth/me aiQuota = %v", me.body["aiQuota"])
+	}
+	// The browser never sees a prompt: no system prompt text in the response.
+	raw, _ := json.Marshal(r.body)
+	if strings.Contains(string(raw), "Never invent numbers") || strings.Contains(string(raw), "or-key") || strings.Contains(string(raw), "oa-key") {
+		t.Fatal("prompts or keys leaked into the response")
+	}
+
+	h.expect(h.do("POST", "/ai/generate", map[string]any{"idea": "x", "platforms": []string{}}, token), 400, "Choose at least one platform")
+	h.expect(h.do("POST", "/ai/generate", map[string]any{"idea": "x", "platforms": []string{"myspace"}}, token), 400, "Unsupported platform: myspace")
+	h.expect(h.do("POST", "/ai/generate", map[string]any{"platforms": []string{"linkedin"}}, token), 400, "Idea is required")
+	h.expect(h.do("POST", "/ai/generate", map[string]any{"idea": "x", "platforms": []string{"linkedin"}, "tone": "angry"}, token), 400, "")
+	h.expect(h.do("POST", "/ai/generate", map[string]any{"idea": "x", "platforms": []string{"linkedin"}, "links": []string{"ftp://x"}}, token), 400, "")
+	h.expect(h.do("POST", "/ai/generate", map[string]any{"idea": "x", "platforms": []string{"linkedin"}}, ""), 401, "No token provided")
+}
+
+func TestAIGenerateStream(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) { c.OpenRouterAPIKey = "" })
+	token := h.signup("stream@example.com")
+	h.mock.Handle("POST api.openai.com/v1/chat/completions", (&aiReplies{}).handler)
+	body, _ := json.Marshal(map[string]any{"idea": "moved our job queue from redis to postgres using SKIP LOCKED. took three days, retries were the hard part. small team",
+		"platforms": []string{"linkedin", "twitter"}})
+	req, _ := http.NewRequest("POST", h.ts.URL+"/ai/generate/stream", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("status %d, content type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	counts := map[string]int{}
+	var order []string
+	var done map[string]any
+	for _, block := range strings.Split(string(raw), "\n\n") {
+		var ev, data string
+		for _, line := range strings.Split(block, "\n") {
+			if v, ok := strings.CutPrefix(line, "event: "); ok {
+				ev = v
+			} else if v, ok := strings.CutPrefix(line, "data: "); ok {
+				data = v
+			}
+		}
+		if ev == "" {
+			continue
+		}
+		counts[ev]++
+		order = append(order, ev)
+		if ev == "done" {
+			json.Unmarshal([]byte(data), &done) //nolint:errcheck
+		}
+	}
+	if counts["delta"] == 0 || counts["variant"] != 6 || counts["result"] != 2 || counts["done"] != 1 || order[len(order)-1] != "done" {
+		t.Fatalf("events = %v (order %v)", counts, order)
+	}
+	if order[0] != "delta" {
+		t.Fatalf("text must stream before the first checked variant, got %v first", order[0])
+	}
+	if q := done["aiQuota"].(map[string]any); q["used"].(float64) != 2 {
+		t.Fatalf("aiQuota = %v", q)
+	}
+	// Errors before the stream starts are plain JSON.
+	h.expect(h.do("POST", "/ai/generate/stream", map[string]any{"idea": "x", "platforms": []string{"myspace"}}, token), 400, "Unsupported platform: myspace")
+}
+
+func TestAIGenerateReportsPartialFailures(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) { c.OpenRouterAPIKey = "" })
+	token := h.signup("partial@example.com")
+	replies := &aiReplies{}
+	h.mock.Handle("POST api.openai.com/v1/chat/completions", func(w http.ResponseWriter, r *testutil.Request) {
+		if strings.Contains(fmt.Sprint(r.JSON["response_format"]), "reddit_variant") {
+			testutil.WriteJSON(w, 400, map[string]any{"error": map[string]any{"message": "Invalid prompt"}})
+			return
+		}
+		replies.handler(w, r)
+	})
+	r := h.do("POST", "/ai/generate", map[string]any{"idea": "moved our queue to postgres", "platforms": []string{"twitter", "reddit"}}, token)
+	h.expect(r, 200, "")
+	if _, ok := r.body["results"].(map[string]any)["twitter"]; !ok {
+		t.Fatal("twitter should succeed")
+	}
+	if e := r.body["errors"].(map[string]any)["reddit"]; e != "AI provider error: Invalid prompt" {
+		t.Fatalf("errors = %v", r.body["errors"])
+	}
+	if q := r.body["aiQuota"].(map[string]any); q["used"].(float64) != 1 {
+		t.Fatalf("a failed platform must not count against the quota: %v", q)
+	}
+}
+
+func TestAIQuotaAndRateLimit(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) { c.OpenRouterAPIKey, c.AIDailyLimitFree, c.AIRateLimitPerMinute = "", 3, 100 })
+	token := h.signup("quota@example.com")
+	h.mock.Handle("POST api.openai.com/v1/chat/completions", (&aiReplies{}).handler)
+	body := map[string]any{"idea": "moved our queue to postgres", "platforms": []string{"twitter", "threads"}}
+	h.expect(h.do("POST", "/ai/generate", body, token), 200, "")
+	h.expect(h.do("POST", "/ai/regenerate", map[string]any{"idea": "moved our queue to postgres", "platform": "twitter"}, token), 200, "")
+	r := h.do("POST", "/ai/generate", body, token)
+	h.expect(r, 429, "Daily AI limit reached for the FREE plan (3 drafts in 24 hours). Each platform drafted counts as one.")
+	// Paid plans without a cap are not limited.
+	h.store.Pool().Exec(context.Background(), `UPDATE "User" SET "Subscription" = 'ENTERPRISE'`) //nolint:errcheck
+	h.expect(h.do("POST", "/ai/generate", body, token), 200, "")
+
+	rl := newHarness(t, func(c *config.Config) { c.OpenRouterAPIKey, c.AIRateLimitPerMinute = "", 4 })
+	tok := rl.signup("rate@example.com")
+	rl.mock.Handle("POST api.openai.com/v1/chat/completions", (&aiReplies{}).handler)
+	five := map[string]any{"idea": "x y z", "platforms": []string{"linkedin", "twitter", "threads", "instagram", "reddit"}}
+	rl.expect(rl.do("POST", "/ai/generate", five, tok), 429, "Too many AI requests, please wait a minute and try again.")
+	rl.expect(rl.do("POST", "/ai/regenerate", map[string]any{"idea": "x y z", "platform": "twitter"}, tok), 200, "")
+}
+
+func TestAIRegenerateAndRewrite(t *testing.T) {
+	h := newHarness(t, func(c *config.Config) { c.OpenRouterAPIKey = "" })
+	token := h.signup("rewrite@example.com")
+	replies := &aiReplies{}
+	h.mock.Handle("POST api.openai.com/v1/chat/completions", replies.handler)
+	r := h.do("POST", "/ai/regenerate", map[string]any{"idea": "moved our queue to postgres", "platform": "linkedin", "avoidHooks": []string{"OLD HOOK ONE"}}, token)
+	h.expect(r, 200, "")
+	if r.body["result"].(map[string]any)["platform"] != "linkedin" {
+		t.Fatalf("regenerate = %v", r.body)
+	}
+	if !anyUserMessage(replies, "OLD HOOK ONE") {
+		t.Fatal("regenerate must ask for hooks different from the ones shown")
+	}
+	r = h.do("POST", "/ai/rewrite", map[string]any{"idea": "moved our queue to postgres", "platform": "linkedin", "action": "shorter",
+		"draft": map[string]any{"text": "Our queue runs on Postgres now. It took three days."}}, token)
+	h.expect(r, 200, "")
+	if !anyUserMessage(replies, "Our queue runs on Postgres now. It took three days.") || !anyUserMessage(replies, "about half the current length") {
+		t.Fatal("the rewrite prompt must carry the draft and the action")
+	}
+	h.expect(h.do("POST", "/ai/rewrite", map[string]any{"platform": "linkedin", "action": "louder", "text": "x"}, token), 400, "Unsupported rewrite action: louder (use shorter, punchier, personal or professional)")
+	h.expect(h.do("POST", "/ai/rewrite", map[string]any{"platform": "linkedin", "action": "shorter"}, token), 400, "Draft text is required")
+	h.expect(h.do("POST", "/ai/regenerate", map[string]any{"idea": "x", "platform": "myspace"}, token), 400, "Unsupported platform: myspace")
+	// A hand-written draft with no idea is its own source.
+	h.expect(h.do("POST", "/ai/rewrite", map[string]any{"platform": "twitter", "action": "punchier", "text": "We moved our queue to Postgres."}, token), 200, "")
+}
+
+func anyUserMessage(a *aiReplies, substr string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, b := range a.bodies {
+		msgs := b["messages"].([]any)
+		if strings.Contains(msgs[1].(map[string]any)["content"].(string), substr) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestAIDraftNotConfigured(t *testing.T) {
 	h := newHarness(t, func(c *config.Config) { c.OpenRouterAPIKey, c.OpenAIAPIKey = "", "" })
 	token := h.signup("noai@example.com")
 	h.expect(h.do("POST", "/ai/draft", map[string]any{"prompt": "x", "platform": "twitter"}, token), 503, ai.ErrNotConfigured.Error())
+	h.expect(h.do("POST", "/ai/generate", map[string]any{"idea": "x", "platforms": []string{"twitter"}}, token), 503, ai.ErrNotConfigured.Error())
 }
 
 // --------------------------------------------------- CORS, 404, limits

@@ -324,5 +324,10 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "User not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"success": true, "user": user, "quota": publish.QuotaFor(user)})
+	aiq, err := s.aiQuota(r.Context(), user)
+	if err != nil {
+		s.internal(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"success": true, "user": user, "quota": publish.QuotaFor(user), "aiQuota": aiq})
 }

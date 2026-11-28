@@ -33,7 +33,7 @@ func TestMigrateBaselinesAPrismaDatabase(t *testing.T) {
 	for i, e := range entries {
 		name := strings.TrimSuffix(e.Name(), ".sql")
 		if !strings.HasSuffix(e.Name(), ".sql") || name >= "20261128000000" {
-			continue // the Go-only migration
+			continue // the Go-only migrations
 		}
 		body, _ := fs.ReadFile(migrations.FS, e.Name())
 		if _, err := pool.Exec(ctx, string(body)); err != nil {
@@ -53,13 +53,15 @@ func TestMigrateBaselinesAPrismaDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 1 || applied[0] != "20261128000000_scheduled_posts" {
-		t.Fatalf("applied %v, want only the scheduled_posts migration", applied)
+	// Only the migrations added with the Go server run.
+	goOnly := []string{"20261128000000_scheduled_posts", "20261128120000_ai_usage"}
+	if strings.Join(applied, ",") != strings.Join(goOnly, ",") {
+		t.Fatalf("applied %v, want only %v", applied, goOnly)
 	}
 	var recorded int
 	pool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&recorded) //nolint:errcheck
-	if recorded != prismaCount+1 {
-		t.Fatalf("schema_migrations has %d rows, want %d", recorded, prismaCount+1)
+	if recorded != prismaCount+len(goOnly) {
+		t.Fatalf("schema_migrations has %d rows, want %d", recorded, prismaCount+len(goOnly))
 	}
 	var email string
 	if err := pool.QueryRow(ctx, `SELECT email FROM "User"`).Scan(&email); err != nil || email != "old@example.com" {

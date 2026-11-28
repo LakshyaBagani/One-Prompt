@@ -68,6 +68,20 @@ type Config struct {
 	OpenRouterModel  string
 	OpenAIAPIKey     string
 	OpenAIModel      string
+	// AIReasoningEffort is the reasoning effort for writing and fix passes
+	// (default "none": the benchmark found it 4x faster to the first
+	// variant with the fact check at "low" keeping faithfulness); empty
+	// uses the model default.
+	AIReasoningEffort string
+	// AIFactCheckEffort is the reasoning effort of the fact check, which
+	// needs more than the writing does (default "low").
+	AIFactCheckEffort string
+	AITimeout         time.Duration // one model call attempt
+	AIMaxRetries      int           // retries of temporary provider failures
+	// AI drafts allowed per user in a rolling 24 hours, by plan. Each
+	// platform drafted, regenerated or rewritten counts as one.
+	AIDailyLimitFree int
+	AIDailyLimitPro  int
 
 	SchedulerEnabled     bool
 	SchedulerInterval    time.Duration
@@ -125,10 +139,12 @@ func Load() (*Config, error) {
 		SenderEmail:      os.Getenv("SENDER_EMAIL"),
 		DevLogEmailCodes: getBool("DEV_LOG_EMAIL_CODES", false),
 
-		OpenRouterAPIKey: first(os.Getenv("OPENROUTER_API_KEY"), os.Getenv("VITE_OPENROUTER_API_KEY")),
-		OpenRouterModel:  get("OPENROUTER_MODEL", "openai/gpt-oss-20b:free"),
-		OpenAIAPIKey:     os.Getenv("OPENAI_API_KEY"),
-		OpenAIModel:      get("OPENAI_MODEL", "gpt-6-luna"),
+		OpenRouterAPIKey:  first(os.Getenv("OPENROUTER_API_KEY"), os.Getenv("VITE_OPENROUTER_API_KEY")),
+		OpenRouterModel:   get("OPENROUTER_MODEL", "openai/gpt-oss-20b:free"),
+		OpenAIAPIKey:      os.Getenv("OPENAI_API_KEY"),
+		OpenAIModel:       get("OPENAI_MODEL", "gpt-6-luna"),
+		AIReasoningEffort: strings.ToLower(get("AI_REASONING_EFFORT", "none")),
+		AIFactCheckEffort: strings.ToLower(get("AI_FACTCHECK_EFFORT", "low")),
 
 		SchedulerEnabled: getBool("SCHEDULER_ENABLED", true),
 
@@ -163,6 +179,21 @@ func Load() (*Config, error) {
 	}
 	if c.AIRateLimitPerMinute, err = getInt("AI_RATE_LIMIT_PER_MINUTE", 20); err != nil {
 		return nil, err
+	}
+	if c.AITimeout, err = getDuration("AI_TIMEOUT", 60*time.Second); err != nil {
+		return nil, err
+	}
+	if c.AIMaxRetries, err = getInt("AI_MAX_RETRIES", 2); err != nil {
+		return nil, err
+	}
+	if c.AIDailyLimitFree, err = getInt("AI_DAILY_LIMIT_FREE", 30); err != nil {
+		return nil, err
+	}
+	if c.AIDailyLimitPro, err = getInt("AI_DAILY_LIMIT_PRO", 300); err != nil {
+		return nil, err
+	}
+	if c.AIReasoningEffort == "default" { // leave the choice to the model
+		c.AIReasoningEffort = ""
 	}
 	return c, nil
 }

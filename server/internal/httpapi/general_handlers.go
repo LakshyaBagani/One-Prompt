@@ -2,14 +2,10 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
-	"github.com/LakshyaBagani/One-Prompt/server/internal/ai"
-	"github.com/LakshyaBagani/One-Prompt/server/internal/auth"
 	"github.com/LakshyaBagani/One-Prompt/server/internal/db"
 	"github.com/LakshyaBagani/One-Prompt/server/internal/media"
 	"github.com/LakshyaBagani/One-Prompt/server/internal/oauth"
@@ -352,61 +348,6 @@ func (s *Server) deleteScheduled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Scheduled post cancelled"})
-}
-
-// -------------------------------------------------------------------- AI
-
-const promptLimit = 5000
-
-// POST /ai/draft {prompt, platform, imageCount?, documentCount?}
-func (s *Server) aiDraft(w http.ResponseWriter, r *http.Request) {
-	uid := userID(r)
-	if !s.aiLimiter.allow("ai|"+strconv.Itoa(uid), s.now()) {
-		w.Header().Set("Retry-After", "60")
-		fail(w, http.StatusTooManyRequests, "Too many AI requests, please wait a minute and try again.")
-		return
-	}
-	b, ok := readJSON(w, r)
-	if !ok {
-		return
-	}
-	prompt, platform := strings.TrimSpace(str(b, "prompt")), str(b, "platform")
-	if prompt == "" {
-		fail(w, http.StatusBadRequest, "Prompt is required")
-		return
-	}
-	if auth.Len(prompt) > promptLimit {
-		fail(w, http.StatusBadRequest, "Prompt is too long (max 5000 characters)")
-		return
-	}
-	if _, ok := ai.Platforms[platform]; !ok {
-		fail(w, http.StatusBadRequest, "Unsupported platform: "+platform)
-		return
-	}
-	if !s.AI.Configured() {
-		fail(w, http.StatusServiceUnavailable, ai.ErrNotConfigured.Error())
-		return
-	}
-	imgs, _ := strconv.Atoi(str(b, "imageCount"))
-	docs, _ := strconv.Atoi(str(b, "documentCount"))
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
-	defer cancel()
-	d, err := s.AI.Generate(ctx, ai.Request{Prompt: prompt, Platform: platform, ImageCount: imgs, DocumentCount: docs})
-	if err != nil {
-		var ue *ai.UpstreamError
-		if errors.As(err, &ue) {
-			s.Log.Warn("ai draft failed", "provider", ue.Provider, "status", ue.Status, "err", ue.Message)
-			fail(w, http.StatusBadGateway, "AI provider error: "+ue.Message)
-			return
-		}
-		s.internal(w, r, err)
-		return
-	}
-	out := map[string]any{"success": true, "platform": platform, "content": d.Content, "provider": d.Provider, "model": d.Model}
-	if platform == "reddit" {
-		out["title"], out["body"] = d.Title, d.Body
-	}
-	writeJSON(w, http.StatusOK, out)
 }
 
 // ---------------------------------------------------------------- health

@@ -36,23 +36,14 @@ func TestSplitRedditDraft(t *testing.T) {
 	}
 }
 
-func TestCleanStripsPlatformPrefix(t *testing.T) {
-	if got := clean("LinkedIn: Big news"); got != "Big news" {
-		t.Errorf("clean = %q", got)
-	}
-	if got := clean("# Heading\nrest"); got != "Heading\nrest" {
-		t.Errorf("clean = %q", got)
-	}
-}
-
 func TestProviderSelection(t *testing.T) {
-	if (&Client{cfg: Config{OpenAIKey: "k"}}).ProviderName() != "openai" {
+	if NewClient(Config{OpenAIKey: "k"}, nil).ProviderName() != "openai" {
 		t.Error("OpenAI only")
 	}
-	if (&Client{cfg: Config{OpenRouterKey: "k", OpenAIKey: "k"}}).ProviderName() != "openrouter" {
+	if NewClient(Config{OpenRouterKey: "k", OpenAIKey: "k"}, nil).ProviderName() != "openrouter" {
 		t.Error("OpenRouter is preferred when its key is set")
 	}
-	if (&Client{}).Configured() {
+	if NewClient(Config{}, nil).Configured() {
 		t.Error("no keys means not configured")
 	}
 }

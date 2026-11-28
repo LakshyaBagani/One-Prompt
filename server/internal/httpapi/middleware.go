@@ -159,7 +159,8 @@ func readForm(w http.ResponseWriter, r *http.Request, maxBytes int64) (*form, bo
 	f := &form{fields: map[string]any{}}
 	for k, v := range r.MultipartForm.Value {
 		if len(v) > 0 {
-			f.fields[k] = v[0]
+			// Browsers send form text with CRLF line breaks; posts use LF.
+			f.fields[k] = strings.ReplaceAll(v[0], "\r\n", "\n")
 		}
 	}
 	for _, fh := range r.MultipartForm.File["files"] {
@@ -344,7 +345,11 @@ func newRateLimiter(limit int, window time.Duration) *rateLimiter {
 	return &rateLimiter{limit: limit, window: window, hits: map[string]*windowCount{}}
 }
 
-func (l *rateLimiter) allow(key string, now time.Time) bool {
+func (l *rateLimiter) allow(key string, now time.Time) bool { return l.allowN(key, 1, now) }
+
+// allowN spends n units of the key's window (an AI request costs one unit
+// per platform it drafts).
+func (l *rateLimiter) allowN(key string, n int, now time.Time) bool {
 	if l == nil || l.limit <= 0 {
 		return true
 	}
@@ -360,11 +365,14 @@ func (l *rateLimiter) allow(key string, now time.Time) bool {
 	}
 	c := l.hits[key]
 	if c == nil || now.Sub(c.start) > l.window {
-		l.hits[key] = &windowCount{start: now, n: 1}
-		return true
+		c = &windowCount{start: now}
+		l.hits[key] = c
 	}
-	c.n++
-	return c.n <= l.limit
+	if c.n+n > l.limit {
+		return false
+	}
+	c.n += n
+	return true
 }
 
 func (s *Server) rateLimit(l *rateLimiter, key func(*http.Request) string, h http.HandlerFunc) http.Handler {

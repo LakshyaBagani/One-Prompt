@@ -104,14 +104,16 @@ func run(args []string) error {
 	aiClient := ai.NewClient(ai.Config{
 		OpenRouterKey: cfg.OpenRouterAPIKey, OpenRouterModel: cfg.OpenRouterModel,
 		OpenAIKey: cfg.OpenAIAPIKey, OpenAIModel: cfg.OpenAIModel,
-		Referer: cfg.ClientURL,
-	}, outbound.NewClient(cfg.MockAIURL, 90*time.Second))
+		Referer: cfg.ClientURL, ReasoningEffort: cfg.AIReasoningEffort,
+		Timeout: cfg.AITimeout, MaxRetries: cfg.AIMaxRetries,
+	}, outbound.NewClient(cfg.MockAIURL, cfg.AITimeout+10*time.Second))
+	aiEngine := &ai.Engine{Model: aiClient, Log: log.With("component", "ai"), FactCheckEffort: cfg.AIFactCheckEffort}
 	logStartup(log, cfg, aiClient)
 
 	api := &httpapi.Server{
 		Cfg: cfg, Store: store, Tokens: tokens,
 		Mail:  mail.New(mail.SMTPConfig{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Password: cfg.SMTPPassword, From: cfg.SenderEmail}, cfg.DevLogEmailCodes && !cfg.IsProduction(), log),
-		OAuth: oauthClient, Publisher: publisher, AI: aiClient, Media: mediaStore, Log: log,
+		OAuth: oauthClient, Publisher: publisher, AI: aiClient, Engine: aiEngine, Media: mediaStore, Log: log,
 	}
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -218,7 +220,7 @@ func logStartup(log *slog.Logger, cfg *config.Config, aiClient *ai.Client) {
 		log.Warn("OAuth apps not configured; connecting these platforms will fail", "platforms", strings.Join(missing, ","))
 	}
 	if p := aiClient.ProviderName(); p != "" {
-		log.Info("AI drafting enabled", "provider", p)
+		log.Info("AI drafting enabled", "provider", p, "model", aiClient.DefaultModel(), "reasoning_effort", cfg.AIReasoningEffort)
 	} else {
 		log.Warn("AI drafting disabled: set OPENROUTER_API_KEY or OPENAI_API_KEY")
 	}

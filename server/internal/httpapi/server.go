@@ -25,7 +25,8 @@ type Server struct {
 	Mail      mail.Sender
 	OAuth     *oauth.Client
 	Publisher *publish.Service
-	AI        *ai.Client
+	AI        *ai.Client // provider client (configuration checks)
+	Engine    *ai.Engine // platform generators, gates and fix pass
 	Media     *media.Store
 	Log       *slog.Logger
 	Now       func() time.Time
@@ -98,8 +99,13 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("DELETE /access/"+p+"/disconnect", s.protect(s.disconnect(p)))
 	}
 
-	// AI drafting (moved here from the browser)
-	mux.Handle("POST /ai/draft", s.protect(s.aiDraft))
+	// Content creation. Everything AI runs here; the browser sends the
+	// idea and options only.
+	mux.Handle("POST /ai/generate", s.protect(s.aiGenerate))
+	mux.Handle("POST /ai/generate/stream", s.protect(s.aiGenerateStream))
+	mux.Handle("POST /ai/regenerate", s.protect(s.aiRegenerate))
+	mux.Handle("POST /ai/rewrite", s.protect(s.aiRewrite))
+	mux.Handle("POST /ai/draft", s.protect(s.aiDraft)) // original single-draft contract
 
 	// Media that Threads/Instagram fetch by URL
 	mux.Handle("GET /uploads/", s.Media.Handler())
