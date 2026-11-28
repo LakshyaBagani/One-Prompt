@@ -144,6 +144,15 @@ make bench              # gen, judge, pairwise and report; outputs cached in int
 go run ./internal/ai/bench -stage try -platforms linkedin -ideas lesson-outage   # one quick look
 ```
 
+## Deployment
+
+| Part | Where | Settings |
+|---|---|---|
+| API | Render web service `one-prompt-api`, [one-prompt-api.onrender.com](https://one-prompt-api.onrender.com/health) | Native Go runtime, root directory `server`, build `go build -trimpath -ldflags='-s -w' -o bin/api ./cmd/api`, start `./bin/api`, health check `/health`, free plan in Ohio, auto-deploys from `main`. Pending migrations run at startup over `DIRECT_URL`. |
+| Web app | Vercel project `one-prompt`, [one-prompt-theta.vercel.app](https://one-prompt-theta.vercel.app) | Vite, root directory `client`, `VITE_API_BASE_URL=https://one-prompt-api.onrender.com`; [`client/vercel.json`](client/vercel.json) rewrites every path to the SPA. Deploys from `main`. |
+
+The API runs with `NODE_ENV=production`, `CORS_ORIGINS` and `CLIENT_URL` set to the Vercel origin, `PUBLIC_BASE_URL` set to the Render URL, `TRUST_PROXY=true`, and every platform's redirect URI set to `https://one-prompt-theta.vercel.app/dashboard`, which is the URI to register in each platform's developer app. A platform starts working once its client ID and secret are added on Render; until then it shows as not available yet. Sign-up opens once the SMTP settings are added. The free instance sleeps after 15 minutes without traffic, and scheduled posts are only published while it is awake.
+
 ## Docker
 
 ```sh
